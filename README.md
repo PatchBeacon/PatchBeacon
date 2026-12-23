@@ -1,3 +1,11 @@
+# PatchBeacon
+
+[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./LICENSE)
+
+A centralized vulnerability and patch monitoring
+platform for Linux infrastructures.
+
+
 ## License
 
 This project is licensed under the **Source-Available Community License (SACL) v1.0**.
