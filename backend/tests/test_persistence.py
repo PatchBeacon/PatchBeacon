@@ -22,7 +22,7 @@ class PersistenceTests(unittest.TestCase):
                 "vulnerabilities": [{"cve": "CVE-2026-1234"}]}).encode()
         try:
             with Session(engine) as session:
-                self.assertTrue(store_document(session, metadata, "Example", source, payload("1")))
+                self.assertTrue(store_document(session, metadata, "Example", source, payload("1"), {"checksum_algorithm": "sha256", "checksum_bytes": b"test"}))
                 self.assertFalse(store_document(session, metadata, "Example", source, payload("1")))
                 self.assertTrue(store_document(session, metadata, "Example", source, payload("2")))
                 session.flush()
@@ -30,6 +30,7 @@ class PersistenceTests(unittest.TestCase):
                     .where(Provider.metadata_url == metadata).order_by(AdvisoryRevision.version)).all()
                 self.assertEqual([r.version for r in rows], ["1", "2"])
                 self.assertEqual(rows[0].original_bytes, payload("1"))
+                self.assertEqual(rows[0].checksum_algorithm, "sha256")
                 findings = session.scalars(select(RevisionVulnerability)
                     .where(RevisionVulnerability.revision_id.in_([r.id for r in rows]))).all()
                 self.assertEqual(len(findings), 2)
