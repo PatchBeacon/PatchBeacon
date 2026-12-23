@@ -60,4 +60,8 @@ Die Live-Repository-Prüfung ergänzt unabhängige gepinnte Signaturschlüssel, 
 
 ## Host-Planung und Befundhistorie
 
-Migration 0010 ergänzt stabile Host-IDs, Scan-Lebenszyklen und fortgeschriebene Befundbeobachtungen. Eine Session-Advisory-Sperre koordiniert manuelle verwaltete Scans und den systemd-Scheduler. Eine Repeatable-Read-Bewertung erfasst konkrete Feed-Revisionen und Regelinhalte; Scan-Abschluss und Befunde werden gemeinsam gespeichert. Unterbrochene Worker werden im nächsten Scheduler-Lauf erkannt. Siehe [Host-Verwaltung](managed-hosts.md).
+Migration 0010 ergänzt stabile Host-IDs, Scan-Lebenszyklen und fortgeschriebene Befundbeobachtungen. Eine Batch-Session-Advisory-Sperre koordiniert den systemd-Scheduler; ein begrenzter Worker-Pool und unabhängige Host-Sperren koordinieren parallele verwaltete Scans und Konfigurationsänderungen. Eine Repeatable-Read-Bewertung erfasst konkrete Feed-Revisionen und Regelinhalte; Scan-Abschluss und Befunde werden gemeinsam gespeichert. Unterbrochene Worker werden im nächsten Scheduler-Lauf erkannt. Siehe [Host-Verwaltung](managed-hosts.md).
+
+## Notification Engine
+
+Migration 0011 ergänzt deduplizierte Ereignisse, Kanalregistrierung und eine dauerhafte Versandwarteschlange. Verwalteter Scan-Abschluss und Ereignisse werden gemeinsam gespeichert; ein separater systemd-Dispatcher versendet aktivierte TLS-SMTP- oder signierte HTTPS-Webhook-Benachrichtigungen mit begrenzten Wiederholungsversuchen. Siehe [Benachrichtigungen](notifications.md).
