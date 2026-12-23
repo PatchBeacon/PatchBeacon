@@ -1,0 +1,313 @@
+import {$,state,t,el,button,api,query,segment,pill,table,panel,technical,kv,field,val,checked,optNum,
+  formBox,showModal,closeModal,pager,notify,date,number,dash,refreshLanguage,storePreference,setExpiryHandler} from "./ui.js";
+import {repositoryTemplate,notificationTemplate} from "./templates.js";
+
+const NAV=[["dashboard","◈"],["hosts","▣"],["findings","◇"],["repositories","▤"],["notifications","◉"],
+  ["users","♙",true],["audit","≡",true],["account","⚙"]];
+const LIMIT=50;
+const admin=()=>state.user?.role==="admin";
+const canScan=()=>["admin","operator"].includes(state.user?.role);
+const statuses=[["","all"],...["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"].map(x=>[x,x])];
+const link=(text,fn)=>button(text,fn,"link");
+const hostPath=k=>"/hosts/"+segment(k);
+const statusOf=h=>h.scan_requested?"queued":h.last_status||"not_scanned";
+const pageOffset=()=>Number(state.params.offset)||0;
+let loginGeneration=0;
+
+function signedOut(message=""){
+  state.generation++;loginGeneration++;state.token=null;state.user=null;state.page="dashboard";state.params={};
+  closeModal();$("view").replaceChildren();$("nav").replaceChildren();$("page-actions").replaceChildren();
+  $("workspace").hidden=true;$("login").hidden=false;$("logout").hidden=true;$("identity").hidden=true;
+  $("identity").textContent="";$("login-form").reset();$("login-error").textContent=message;
+  $("login-form").elements.username.focus();
+}
+setExpiryHandler(()=>signedOut(t("session_expired")));
+
+function nav(){
+  $("nav").replaceChildren(...NAV.filter(n=>!n[2]||admin()).map(([page,icon])=>
+    el("button",{type:"button","aria-current":(page===state.page||(page==="hosts"&&state.page==="host"))?"page":null,
+      onclick:()=>go(page)},el("span",{class:"nav-icon","aria-hidden":"true"},icon),t(page))));
+}
+function go(page,params={}){
+  if(!state.token)return;
+  state.page=page;state.params={...params};closeModal();notify("");render();
+}
+async function render(){
+  if(!state.token)return;
+  const gen=++state.generation;
+  nav();
+  const key=state.page==="host"?"hosts":state.page;
+  $("page-title").textContent=state.page==="host"?state.params.host_key:t(key);
+  $("page-description").textContent=t(key+"_desc");
+  $("breadcrumb").textContent="PATCHBEACON / "+t(key).toUpperCase();
+  $("page-actions").replaceChildren(button("refresh",render));
+  if(state.page==="hosts"&&admin())$("page-actions").append(button("add_host",()=>hostForm(),""));
+  if(state.page==="users"&&admin())$("page-actions").append(button("add_user",()=>userForm(),""));
+  if(state.page==="host")$("page-actions").prepend(button("back",()=>go("hosts")));
+  const target=el("div",{},el("p",{class:"loading"},t("loading")));
+  $("view").replaceChildren(target);$("view").setAttribute("aria-busy","true");
+  try{
+    const page=state.page,params={...state.params};
+    const output=await ({dashboard,hosts,host:hostDetail,findings,repositories,notifications,users,audit,account}[page]||dashboard)(params);
+    if(gen===state.generation&&state.token)target.replaceChildren(output);
+  }catch(e){if(gen===state.generation&&state.token)target.replaceChildren(el("p",{class:"notice error",role:"alert"},e.message));}
+  finally{if(gen===state.generation)$("view").setAttribute("aria-busy","false");}
+}
+function metric(label,v,kind=""){
+  return el("article",{class:"metric "+kind},el("span",{},t(label)),el("strong",{},number(v)));
+}
+function hostRows(rows,compact=false){
+  return table(compact?["host_key","host_status","last_assessment"]:["host_key","hostname","enabled","host_status","interval","next_scan","last_assessment","actions"],
+    rows.map(h=>{
+      const id=link(h.host_key,()=>go("host",{host_key:h.host_key}));
+      return compact?[id,pill(statusOf(h)),date(h.last_assessed_at)]:[
+        id,h.hostname,pill(h.enabled?"enabled":"disabled"),pill(statusOf(h)),number(h.interval_minutes),
+        date(h.next_scan_at),date(h.last_assessed_at),hostActions(h)];
+    }));
+}
+function hostActions(h){
+  const actions=el("div",{class:"actions"});
+  if(canScan())actions.append(button("scan",async()=>{
+    await api(hostPath(h.host_key)+"/scan",{method:"POST"});await render();notify(t("scan_queued"));
+  },"secondary",!h.enabled));
+  if(admin()){
+    actions.append(button("edit_host",()=>hostForm(h.host_key)));
+    actions.append(button(h.enabled?"disable":"enable",async()=>{
+      if(h.enabled&&!window.confirm(t("confirm_disable")))return;
+      await api(hostPath(h.host_key)+"/state",{method:"PATCH",body:{enabled:!h.enabled}});
+      await render();notify(t("saved"));
+    },h.enabled?"danger":"secondary"));
+  }
+  return actions;
+}
+async function dashboard(){
+  const [o,h,n]=await Promise.all([api("/overview"),api("/hosts?limit=8"),api("/notifications?limit=6")]);
+  return el("div",{},
+    el("div",{class:"metric-grid"},metric("total_hosts",o.hosts),metric("enabled_hosts",o.enabled_hosts,"good"),
+      metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unknown_rule_observations,"warning")),
+    panel("coverage",el("div",{class:"metric-grid"},metric("running_hosts",o.running_hosts),metric("queued_hosts",o.queued_hosts),
+      metric("partial_hosts",o.partial_hosts,"warning"),metric("failed_hosts",o.failed_hosts,"danger"),
+      metric("never_assessed_hosts",o.never_assessed_hosts)),el("p",{class:"muted"},t("coverage_note"))),
+    el("div",{class:"split"},panel("recent_hosts",hostRows(h,true),el("div",{class:"pager"},button("view_all",()=>go("hosts")))),
+      panel("recent_events",eventTable(n,true),el("div",{class:"pager"},button("view_all",()=>go("notifications"))))));
+}
+async function hosts(params){
+  const offset=params.offset||0,rows=await api(query("/hosts",{limit:LIMIT,offset}));
+  const content=panel(null,hostRows(rows));pager(content,offset,LIMIT,rows.length,o=>go("hosts",{offset:o}));return content;
+}
+async function hostForm(key=null){
+  const session=state.token;
+  const data=key?await api(hostPath(key)+"/config"):{port:22,interval_minutes:30};
+  if(session!==state.token)return;
+  showModal(key?"edit_host":"add_host",formBox([
+    field("host_key","host_key",key||"",{required:true,readOnly:Boolean(key),maxlength:128,pattern:"[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}"}),
+    field("hostname","hostname",data.hostname,{required:true,maxlength:253}),
+    field("username","ssh_user",data.username,{required:true,maxlength:64}),
+    field("port","port",data.port,{type:"number",required:true,min:1,max:65535}),
+    field("identity_file","identity_file",data.identity_file,{required:true,maxlength:128}),
+    field("known_hosts","known_hosts",data.known_hosts,{required:true,maxlength:128}),
+    field("interval_minutes","interval",data.interval_minutes,{type:"number",required:true,min:5,max:10080}),
+    field("scan_timeout_seconds","timeout",data.scan_timeout_seconds,{type:"number",min:30,max:3600}),
+    field("verify_installed","integrity_limit",data.verify_installed,{type:"number",min:1,max:1000}),
+    field("upstream_release","upstream_release",data.upstream_release,{maxlength:32}),
+    field("live_policy","live_policy",data.live_policy,{maxlength:128,wide:true}),
+    field("cache_only","cache_only",data.cache_only,{type:"checkbox"})
+  ],async f=>{
+    const host=val(f,"host_key"),body={hostname:val(f,"hostname"),username:val(f,"username"),
+      identity_file:val(f,"identity_file"),known_hosts:val(f,"known_hosts"),port:Number(val(f,"port")),
+      interval_minutes:Number(val(f,"interval_minutes")),scan_timeout_seconds:optNum(f,"scan_timeout_seconds"),
+      verify_installed:optNum(f,"verify_installed"),upstream_release:val(f,"upstream_release")||null,
+      live_policy:val(f,"live_policy")||null,cache_only:checked(f,"cache_only")};
+    await api(hostPath(host),{method:key?"PUT":"POST",body});
+    closeModal();go("host",{host_key:host});notify(t("saved"));
+  },"host_hint"));
+}
+function tabs(items,current,change){
+  return el("div",{class:"tabs"},items.map(k=>el("button",{type:"button",class:"secondary",
+    "aria-pressed":String(k===current),onclick:()=>change(k)},t(k))));
+}
+function historyTables(data,key){
+  const box=el("div",{},panel("history",table(["time","trigger","status","stage","error_code","snapshot"],
+    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),dash(r.stage),dash(r.error_code),dash(r.snapshot_id)]))),
+    panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
+      data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
+        number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),
+        link("#"+a.id,()=>go("host",{host_key:key,tab:"findings",assessment_id:a.id}))]))));
+  return box;
+}
+async function hostDetail(params){
+  const key=params.host_key,tab=params.tab||"history",offset=params.offset||0;
+  const history=await api(query(hostPath(key)+"/history",{limit:LIMIT,offset:tab==="history"?offset:0}));
+  const latest=history.assessments[0],scan=history.scan_runs.find(r=>r.snapshot_id);
+  const assessmentId=params.assessment_id||latest?.id,snapshotId=params.snapshot_id||latest?.snapshot_id||scan?.snapshot_id;
+  const change=(values)=>go("host",{host_key:key,tab,assessment_id:assessmentId,snapshot_id:snapshotId,...values});
+  const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined})));
+  if(tab==="history"){
+    result.append(historyTables(history,key));pager(result,offset,LIMIT,Math.max(history.scan_runs.length,history.assessments.length),o=>change({offset:o}));
+  }else if(tab==="findings"){
+    if(!assessmentId)result.append(panel(null,el("p",{class:"muted"},t("no_assessment"))));
+    else{
+      const data=await api(query("/assessments/"+segment(assessmentId),{limit:LIMIT,offset,cve:params.cve,status:params.status}));
+      result.append(panel("assessment",kv([["assessment","#"+assessmentId],["time",date(data.assessed_at)],["snapshot",data.snapshot_id]]),
+        el("p",{class:"muted"},t("coverage_note")),technical(data.summary)));
+      result.append(findingFilter(params,false,v=>change({...v,offset:0})));
+      result.append(panel(null,findingTable(data.findings.map(details=>({host_key:key,assessment_id:assessmentId,details})),false)));
+      pager(result,offset,LIMIT,data.findings.length,o=>change({offset:o}));
+    }
+  }else if(!snapshotId){result.append(panel(null,el("p",{class:"muted"},t("no_snapshot"))));}
+  else if(tab==="packages"){
+    const rows=await api(query("/snapshots/"+segment(snapshotId)+"/packages",{limit:LIMIT,offset}));
+    result.append(panel("packages",kv([["snapshot",snapshotId]]),table(["package","version","architecture","source","vendor"],
+      rows.map(p=>[p.name,p.version,p.architecture,dash(p.source_name),dash(p.vendor)]))));
+    pager(result,offset,LIMIT,rows.length,o=>change({offset:o}));
+  }else if(tab==="repositories"){
+    result.append(await repoReport(snapshotId));
+  }
+  return result;
+}
+function findingFilter(params,host,apply){
+  const f=el("form",{class:"toolbar"},host?field("host_key","host_filter",params.host_key||"",{maxlength:128}):null,
+    field("cve","cve_filter",params.cve||"",{pattern:"CVE-[0-9]{4}-[0-9]{4,}",maxlength:40}),
+    field("status","status",params.status||"",{options:statuses}),
+    el("button",{type:"submit"},t("filter")),button("clear",()=>apply({host_key:host?"":params.host_key,cve:"",status:""})));
+  f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status")});});return f;
+}
+function findingTable(rows,host=true){
+  return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","status","repository_fix","detail"],
+    rows.map(r=>{const f=r.details;return [...(host?[link(r.host_key,()=>go("host",{host_key:r.host_key,tab:"findings",assessment_id:r.assessment_id}))]:[]),
+      link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.installed_version),dash(f.fixed_version),
+      pill(f.status),pill(f.repository_intelligence?.status||f.repository_fix),button("detail",()=>findingDetail(r))];}));
+}
+async function findingDetail(row){
+  const session=state.token;
+  const f=row.details;
+  const [advisories,timeline]=await Promise.all([api("/cves/"+segment(f.cve)+"/advisories?limit=50"),
+    api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30}))]);
+  if(session!==state.token)return;
+  showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],
+    ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_intelligence?.status||f.repository_fix)]]),
+    el("p",{class:"muted"},t("coverage_note")),technical(f,"rule"),
+    panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
+    panel("timeline",table(["time","status","detail"],timeline.observations.map(o=>[date(o.assessed_at),
+      pill(o.observation),technical(o.findings)])))));
+}
+async function findings(params){
+  const offset=params.offset||0,rows=await api(query("/findings",{limit:LIMIT,offset,cve:params.cve,status:params.status,host_key:params.host_key}));
+  const content=panel(null,el("p",{class:"form-hint"},t("coverage_note")),findingFilter(params,true,v=>go("findings",{...v,offset:0})),findingTable(rows));
+  pager(content,offset,LIMIT,rows.length,o=>go("findings",{...params,offset:o}));return content;
+}
+function endpointText(repo){
+  return (repo.endpoints||[]).map(x=>[x.origin,x.path].filter(Boolean).join("")).join(", ")||"—";
+}
+async function repoReport(snapshotId){
+  const r=await api("/snapshots/"+segment(snapshotId)+"/repositories");
+  const rows=r.repositories||[],candidates=r.candidates||[],integrity=r.installed_integrity;
+  const result=el("div",{},panel(null,kv([["snapshot",snapshotId],["time",date(r.observed_at)],
+    ["mode",t(r.mode==="cache_only"?"cache_only_status":r.mode)],["issues",(r.issues||[]).join(", ")||"—"]]),
+    el("p",{class:"muted"},t("repo_note"))));
+  for(const scope of ["internal","external","unclassified"]){
+    const rs=rows.filter(x=>(["internal","external"].includes(x.repository_visibility)?x.repository_visibility:"unclassified")===scope);
+    result.append(panel(scope,table(["repo_id","enabled","endpoint","origin_hint","index_status","trust","detail"],rs.map(x=>[
+      x.id,pill(x.enabled===true?"enabled":x.enabled===false?"disabled":"UNKNOWN"),endpointText(x),
+      pill(x.origin_hint),pill(x.live_index_status),dash(x.live_trust_source),technical(x)]))));
+  }
+  const candidateBox=panel("candidates"),filter=el("input",{type:"search","aria-label":t("package"),placeholder:t("package")});
+  const container=el("div",{});let offset=0;
+  function showCandidates(){
+    const match=candidates.filter(x=>String(x.name).toLowerCase().includes(filter.value.toLowerCase()));
+    container.replaceChildren(table(["package","version","architecture","repo_id","artifact","availability","trust"],
+      match.slice(offset,offset+LIMIT).map(x=>[x.name,x.version,x.architecture,x.repository_id,pill(x.artifact_status),
+        pill(x.artifact_availability),pill(x.artifact_trust)])));
+    pager(container,offset,LIMIT,match.slice(offset,offset+LIMIT).length,o=>{offset=o;showCandidates();});
+  }
+  filter.addEventListener("input",()=>{offset=0;showCandidates();});candidateBox.append(filter,container);showCandidates();result.append(candidateBox);
+  if(integrity)result.append(panel("integrity",kv([["packages",number(integrity.total_packages)],["integrity_limit",number(integrity.checked)]]),
+    table(["package","version","architecture","status"],(integrity.results||[]).map(x=>[x.package,x.version,x.architecture,pill(x.status)]))));
+  return result;
+}
+async function repositories(params){
+  const offset=params.offset||0,rows=await api(query("/hosts",{limit:LIMIT,offset}));
+  const content=panel("select_host",table(["host_key","host_status","snapshot","repositories"],rows.map(h=>[
+    h.host_key,pill(statusOf(h)),dash(h.last_snapshot_id),button("repositories",()=>go("host",{host_key:h.host_key,tab:"repositories",snapshot_id:h.last_snapshot_id}),
+      "secondary",!h.last_snapshot_id)])));
+  pager(content,offset,LIMIT,rows.length,o=>go("repositories",{offset:o}));
+  return el("div",{},content,admin()?panel("configuration",el("p",{class:"form-hint"},t("config_note")),button("policy_config",()=>showModal("policy_config",repositoryTemplate()),"")):null);
+}
+function eventTable(rows,compact=false){
+  return table(compact?["time","kind","cve"]:["time","host_key","kind","cve","delivery","detail"],rows.map(e=>{
+    const cve=link(e.cve,()=>showModal(e.cve,el("div",{},kv([["host_key",e.host_key],["kind",pill(e.kind)],["time",date(e.created_at)]]),technical(e))));
+    return compact?[date(e.created_at),pill(e.kind),cve]:[date(e.created_at),e.host_key,pill(e.kind),cve,
+      el("div",{},(e.deliveries||[]).map(d=>el("p",{},d.channel_id," ",pill(d.status)," · "+number(d.attempts)))),
+      button("detail",()=>showModal(e.cve,technical(e)))];
+  }));
+}
+async function notifications(params){
+  const offset=params.offset||0,rows=await api(query("/notifications",{limit:LIMIT,offset,host_key:params.host_key}));
+  const filter=el("form",{class:"toolbar"},field("host_key","host_filter",params.host_key||"",{maxlength:128}),el("button",{type:"submit"},t("filter")));
+  filter.addEventListener("submit",e=>{e.preventDefault();go("notifications",{host_key:val(filter,"host_key"),offset:0});});
+  const content=panel(null,filter,eventTable(rows));pager(content,offset,LIMIT,rows.length,o=>go("notifications",{...params,offset:o}));
+  return el("div",{},content,admin()?panel("configuration",el("p",{class:"form-hint"},t("config_note")),
+    button("notification_config",()=>showModal("notification_config",notificationTemplate()),"")):null);
+}
+const roles=["admin","operator","viewer"].map(x=>[x,x]);
+function userForm(user=null){
+  showModal(user?"edit_user":"add_user",formBox([
+    field("username","username",user?.username,{required:true,readOnly:Boolean(user),maxlength:64,pattern:"[a-z0-9][a-z0-9_.\\-]{0,63}"}),
+    field("role","role",user?.role||"viewer",{options:roles}),
+    field("password",user?"optional_password":"password","",{type:"password",autocomplete:"new-password",required:!user,minlength:12,maxlength:256,wide:true}),
+    user?field("enabled","enabled",user.enabled,{type:"checkbox"}):null
+  ],async f=>{
+    const username=val(f,"username"),password=val(f,"password"),body={role:val(f,"role")};
+    if(user){body.enabled=checked(f,"enabled");if(password)body.password=password;}
+    else{body.username=username;body.password=password;}
+    await api(user?"/users/"+segment(username):"/users",{method:user?"PATCH":"POST",body});
+    f.reset();closeModal();
+    if(user?.username===state.user?.username){signedOut(t("session_expired"));return;}
+    await render();notify(t("saved"));
+  },"password_hint"));
+}
+async function users(params){
+  const offset=params.offset||0,rows=await api(query("/users",{limit:LIMIT,offset}));
+  const content=panel(null,table(["username","role","enabled","time","actions"],rows.map(u=>[
+    u.username,t(u.role),pill(u.enabled?"enabled":"disabled"),date(u.created_at),button("edit_user",()=>userForm(u))])));
+  pager(content,offset,LIMIT,rows.length,o=>go("users",{offset:o}));return content;
+}
+async function audit(params){
+  const offset=params.offset||0,rows=await api(query("/audit",{limit:LIMIT,offset}));
+  const content=panel(null,table(["time","actor","action","target"],rows.map(r=>[date(r.created_at),r.actor,r.action,r.target])));
+  pager(content,offset,LIMIT,rows.length,o=>go("audit",{offset:o}));return content;
+}
+async function account(){
+  return panel("account",kv([["username",state.user.username],["role",t(state.user.role)]]),
+    formBox([field("old_password","old_password","",{type:"password",required:true,autocomplete:"current-password",maxlength:256}),
+      field("new_password","new_password","",{type:"password",required:true,minlength:12,maxlength:256,autocomplete:"new-password"})],
+      async f=>{await api("/auth/password",{method:"POST",body:{old_password:val(f,"old_password"),new_password:val(f,"new_password")}});
+        f.reset();signedOut(t("password_changed"));},"password_hint","change_password"));
+}
+$("login-form").addEventListener("submit",async e=>{
+  e.preventDefault();const f=e.currentTarget,b=f.querySelector("[type=submit]"),gen=++loginGeneration;
+  b.disabled=true;$("login-error").textContent="";
+  try{
+    const session=await api("/auth/login",{method:"POST",anonymous:true,body:{username:val(f,"username"),password:val(f,"password")}});
+    if(gen!==loginGeneration)return;
+    state.token=session.access_token;state.user=await api("/auth/me");
+    if(gen!==loginGeneration)return;
+    f.reset();$("login").hidden=true;$("workspace").hidden=false;$("logout").hidden=false;
+    $("identity").hidden=false;$("identity").textContent=state.user.username+" · "+t(state.user.role);go("dashboard");
+  }catch(e){if(gen===loginGeneration){state.token=null;state.user=null;$("login-error").textContent=e.message;f.elements.password.value="";}}
+  finally{b.disabled=false;}
+});
+$("logout").addEventListener("click",async()=>{
+  $("logout").disabled=true;
+  try {await api("/auth/logout",{method:"POST"});signedOut();}
+  catch(e){if(state.token)signedOut(e.message);}
+  finally{$("logout").disabled=false;}
+});
+$("language").addEventListener("change",e=>{
+  state.language=e.target.value==="de"?"de":"en";storePreference("language",state.language);closeModal();refreshLanguage();
+  if(state.user){$("identity").textContent=state.user.username+" · "+t(state.user.role);notify("");render();}
+});
+$("theme").addEventListener("click",()=>{state.theme=state.theme==="dark"?"light":"dark";storePreference("theme",state.theme);refreshLanguage();});
+$("modal-close").addEventListener("click",closeModal);
+$("modal").addEventListener("close",()=>{$("modal-body").replaceChildren();});
+refreshLanguage();
