@@ -1,0 +1,145 @@
+name: Linux host and live repository tests
+
+on:
+  push:
+    paths:
+      - 'backend/tests/ssh_lab_smoke.py'
+      - 'backend/tests/live_repository_smoke.py'
+      - 'backend/patchbeacon/repository_live.py'
+      - 'backend/patchbeacon/repository_trust.py'
+      - '.github/workflows/host-matrix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ssh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {distro: debian, image: 'debian:12', setup: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server passwd'}
+          - {distro: ubuntu, image: 'ubuntu:24.04', setup: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server passwd'}
+          - {distro: kali, image: 'kalilinux/kali-rolling', setup: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server passwd'}
+          - {distro: rocky, image: 'rockylinux:9', setup: 'dnf -y install openssh-server shadow-utils'}
+          - {distro: almalinux, image: 'almalinux:9', setup: 'dnf -y install openssh-server shadow-utils'}
+          - {distro: fedora, image: 'fedora:43', setup: 'dnf -y install openssh-server shadow-utils'}
+          - {distro: rhel, image: 'registry.access.redhat.com/ubi7/ubi:latest', setup: 'yum -y install openssh-server shadow-utils'}
+          - {distro: rhel, image: 'registry.access.redhat.com/ubi9/ubi:latest', setup: 'dnf -y install openssh-server shadow-utils'}
+          - {distro: opensuse, image: 'opensuse/leap:16.0', setup: 'zypper --non-interactive install -y openssh shadow'}
+          - {distro: sles, image: 'registry.suse.com/bci/bci-base:15.6', setup: 'zypper --non-interactive install -y openssh shadow'}
+          - {distro: arch, image: 'archlinux:base', setup: 'pacman -Syu --noconfirm openssh shadow'}
+          - {distro: manjaro, image: 'manjarolinux/base:latest', setup: 'pacman -Syu --noconfirm openssh shadow'}
+    name: SSH / ${{ matrix.image }}
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ./backend
+      - name: Prepare disposable Linux SSH target
+        env:
+          IMAGE: ${{ matrix.image }}
+          SETUP: ${{ matrix.setup }}
+        shell: bash
+        run: |
+          set -eu
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/pb-key"
+          docker run -d --name pb-target -p 127.0.0.1::22 --entrypoint /bin/sh "$IMAGE" -c 'while :; do sleep 60; done'
+          docker exec pb-target sh -c "$SETUP"
+          docker exec pb-target sh -c 'useradd -m -s /bin/sh pbscan; passwd -d pbscan; mkdir -p /run/sshd /home/pbscan/.ssh; chmod 700 /home/pbscan/.ssh; ssh-keygen -A'
+          docker cp "$RUNNER_TEMP/pb-key.pub" pb-target:/home/pbscan/.ssh/authorized_keys
+          docker exec pb-target sh -c 'chown -R pbscan /home/pbscan/.ssh; chmod 600 /home/pbscan/.ssh/authorized_keys'
+          docker exec -d pb-target /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o ChallengeResponseAuthentication=no -o PermitEmptyPasswords=no -o UsePAM=no -o PermitRootLogin=no -o AllowUsers=pbscan
+          port=$(docker port pb-target 22/tcp | head -1 | cut -d: -f2)
+          printf '[127.0.0.1]:%s %s\n' "$port" "$(docker exec pb-target cat /etc/ssh/ssh_host_ed25519_key.pub)" > "$RUNNER_TEMP/pb-known"
+          echo "PB_PORT=$port" >> "$GITHUB_ENV"
+          for i in $(seq 1 15); do
+            if ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/pb-known" -o BatchMode=yes -i "$RUNNER_TEMP/pb-key" -p "$port" pbscan@127.0.0.1 true; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Execute production SSH collector
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: python backend/tests/ssh_lab_smoke.py --distribution "$DISTRO" --port "$PB_PORT" --key "$RUNNER_TEMP/pb-key" --known-hosts "$RUNNER_TEMP/pb-known"
+      - name: Remove disposable test target
+        if: always()
+        run: docker rm -f pb-target || true
+
+  native-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ./backend
+      - name: SSH into native Ubuntu runner (not a container)
+        shell: bash
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y openssh-server
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/pb-key"
+          sudo useradd -m -s /bin/sh pbscan
+          sudo passwd -d pbscan
+          sudo install -d -m 0700 -o pbscan /home/pbscan/.ssh
+          sudo install -m 0600 -o pbscan "$RUNNER_TEMP/pb-key.pub" /home/pbscan/.ssh/authorized_keys
+          sudo mkdir -p /run/sshd
+          sudo ssh-keygen -A
+          printf '[127.0.0.1]:22222 %s\n' "$(sudo cat /etc/ssh/ssh_host_ed25519_key.pub)" > "$RUNNER_TEMP/pb-known"
+          sudo /usr/sbin/sshd -p 22222 -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitEmptyPasswords=no -o UsePAM=no -o AllowUsers=pbscan
+          python backend/tests/ssh_lab_smoke.py --distribution ubuntu --port 22222 --key "$RUNNER_TEMP/pb-key" --known-hosts "$RUNNER_TEMP/pb-known"
+
+  live-external:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ./backend
+      - run: python backend/tests/live_repository_smoke.py
