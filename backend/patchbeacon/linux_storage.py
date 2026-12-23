@@ -12,6 +12,7 @@ from .transport import PublicClient
 from .validation import strict_json
 from .package_matching import Rule
 from .release_policy import supported_release, require_supported
+from .repository_intelligence import save_report
 
 LOG = logging.getLogger(__name__)
 LOCK_ID = 0x50415443484C4E58
@@ -38,6 +39,8 @@ def save_inventory(engine, host_key, inventory):
         for offset in range(0, len(inventory.packages), 1000):
             conn.execute(query, [dict(asdict(p), snapshot_id=rid, ordinal=i)
                           for i, p in enumerate(inventory.packages[offset:offset+1000], offset)])
+        if inventory.repository_report is not None:
+            save_report(conn, rid, inventory.repository_report, distro.id)
     return rid
 
 def refresh_source(engine, client, name, url, parser, *, archive=False):
