@@ -212,7 +212,7 @@ def verify_deb_identity(payload,row):
                 row["name"],row["version"],row["architecture"]):
             raise ValueError("Debian package identity mismatch")
         if row.get("source_name"):
-            source=re.fullmatch(r"([A-Za-z0-9.+-]+)(?: \\(([^()]+)\\))?",fields.get("source",row["name"]))
+            source=re.fullmatch(r"([A-Za-z0-9.+-]+)(?: \(([^()]+)\))?",fields.get("source",row["name"]))
             if not source or (source[1],source[2] or row["version"])!=(row["source_name"],row["source_version"]):
                 raise ValueError("Debian source identity mismatch")
         return
