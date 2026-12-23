@@ -6,6 +6,11 @@ from dataclasses import dataclass, asdict, replace
 from .config import Settings
 from pathlib import Path
 import logging
+import json
+import os
+import signal
+import subprocess
+import sys
 import re
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
@@ -61,6 +66,7 @@ class HostConfig:
     live_policy: str | None = None
     verify_installed: int | None = None
     upstream_release: str | None = None
+    scan_timeout_seconds: int | None = None
 
     def validate(self):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",self.host_key):
@@ -79,6 +85,8 @@ class HostConfig:
             raise ValueError("Invalid integrity limit")
         if self.upstream_release is not None and not supported_release("debian",self.upstream_release):
             raise ValueError("Invalid Kali reference release")
+        if self.scan_timeout_seconds is not None and (type(self.scan_timeout_seconds) is not int or not 30<=self.scan_timeout_seconds<=3600):
+            raise ValueError('Host timeout must be 30..3600 seconds')
         for value in (self.identity_file,self.known_hosts,self.live_policy):
             if value is None:
                 continue
@@ -110,15 +118,15 @@ def register_host(engine,config,*,replace=False):
                 UPDATE managed_hosts SET hostname=:hostname,username=:username,port=:port,
                     identity_file=:identity_file,known_hosts=:known_hosts,interval_minutes=:interval_minutes,
                     cache_only=:cache_only,live_policy=:live_policy,verify_installed=:verify_installed,
-                    upstream_release=:upstream_release,updated_at=now(),next_scan_at=now()
+                    upstream_release=:upstream_release,scan_timeout_seconds=:scan_timeout_seconds,updated_at=now(),next_scan_at=now()
                 WHERE host_key=:host_key
             """),asdict(config))
         else:
             conn.execute(text("""
                 INSERT INTO managed_hosts(host_key,hostname,username,port,identity_file,known_hosts,
-                    interval_minutes,cache_only,live_policy,verify_installed,upstream_release)
+                    interval_minutes,cache_only,live_policy,verify_installed,upstream_release,scan_timeout_seconds)
                 VALUES (:host_key,:hostname,:username,:port,:identity_file,:known_hosts,
-                    :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release)
+                    :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release,:scan_timeout_seconds)
             """),asdict(config))
 
 def set_enabled(engine,host_key,enabled):
@@ -134,7 +142,7 @@ def list_hosts(engine):
     with engine.connect() as conn:
         return [dict(row) for row in conn.execute(text("""
             SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
-                h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,
+                h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
                 r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
                 r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
                 a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at
@@ -163,6 +171,7 @@ def claim(conn,host,trigger):
     config=HostConfig(**{k:host[k] for k in HostConfig.__dataclass_fields__})
     settings={k:v for k,v in asdict(config).items() if k not in ("identity_file","known_hosts","live_policy")}
     with conn.begin():
+        conn.execute(text('UPDATE managed_hosts SET scan_requested=false WHERE host_key=:host'),{'host':config.host_key})
         rid=conn.execute(text("""
             INSERT INTO host_scan_runs(host_key,trigger,status,stage,settings)
             VALUES (:host,:trigger,'RUNNING','inventory',:settings) RETURNING id
@@ -224,6 +233,11 @@ def scan_status(report):
 
 def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
     rid,config=claim(conn,host,trigger)
+    if collector is collect_managed:
+        return supervised_scan(conn,rid,config,settings)
+    return execute_claimed(engine,conn,rid,config,settings,collector=collector)
+
+def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed):
     stage="inventory"
     snapshot_id=None
     try:
@@ -255,13 +269,13 @@ def scan_one(engine,settings,host_key,trigger,collector):
             with conn.begin():
                 row=conn.execute(text("""
                     SELECT * FROM managed_hosts WHERE host_key=:host
-                      AND (:manual OR (enabled AND next_scan_at<=now()))
+                      AND (:manual OR (enabled AND (scan_requested OR next_scan_at<=now())))
                 """),dict(host=host_key,manual=trigger=="manual")).mappings().one_or_none()
             if row is None:
                 if trigger=="manual":
                     raise ValueError("Unknown host")
                 return None
-            return execute_scan(engine,conn,row,trigger,settings,collector=collector)
+            return execute_scan(engine,conn,row,'manual' if row['scan_requested'] else trigger,settings,collector=collector)
     except SchedulerBusy:
         if trigger=="manual":
             raise
@@ -282,9 +296,9 @@ def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector
         with conn.begin():
             keys=conn.execute(text("""
                 SELECT h.host_key FROM managed_hosts h
-                WHERE (h.enabled AND h.next_scan_at<=now()) OR EXISTS (
+                WHERE (h.enabled AND (h.scan_requested OR h.next_scan_at<=now())) OR EXISTS (
                     SELECT 1 FROM host_scan_runs r WHERE r.host_key=h.host_key AND r.status='RUNNING')
-                ORDER BY h.next_scan_at,h.host_key LIMIT :limit
+                ORDER BY h.scan_requested DESC,h.next_scan_at,h.host_key LIMIT :limit
             """),{"limit":limit}).scalars().all()
         # Each worker owns a separate database session. Reserve capacity
         # for the short-lived inventory/assessment transactions as well.
@@ -305,3 +319,44 @@ def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector
                     results.append(dict(host_key=futures[future],status="FAILED",stage="worker",
                                         error_code=type(exc).__name__))
         return sorted(results,key=lambda r:r["host_key"])
+
+
+def run_with_deadline(argv,payload,timeout):
+    """Kill the entire local process group, not just a Future or SSH parent."""
+    with subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,start_new_session=True) as proc:
+        try:
+            proc.communicate(payload,timeout=timeout)
+            return proc.returncode
+        except BaseException:
+            try:
+                os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise
+
+def supervised_scan(conn,rid,host,settings):
+    # The supervising session retains the per-host advisory lock until the
+    # child has stopped and the final database state has been reconciled.
+    timeout=host.scan_timeout_seconds or settings.scan_timeout_seconds
+    payload=json.dumps(dict(run_id=rid,host=asdict(host),settings=asdict(settings),
+                            parent_pid=os.getpid(),parent_thread=__import__('threading').get_native_id())).encode()
+    error="worker_exit"
+    try:
+        run_with_deadline([sys.executable,"-m","patchbeacon.scan_worker"],payload,timeout)
+    except subprocess.TimeoutExpired:
+        error="host_timeout"
+    except OSError:
+        error="worker_launch_error"
+    with conn.begin():
+        row=conn.execute(text("""
+            SELECT r.status,r.stage,r.error_code,r.snapshot_id,a.id AS assessment_id
+            FROM host_scan_runs r LEFT JOIN host_assessments a ON a.scan_run_id=r.id
+            WHERE r.id=:id FOR UPDATE OF r
+        """),dict(id=rid)).mappings().one()
+        result=dict(row,host_key=host.host_key,run_id=rid)
+        if row["status"]=="RUNNING":
+            finish(conn,rid,host,"FAILED",row["stage"],error)
+            result.update(status="FAILED",error_code=error)
+    return result
