@@ -10,7 +10,7 @@ Group=patchbeacon
 WorkingDirectory=/opt/patchbeacon/backend
 Environment=PATCHBEACON_CONFIG=/etc/patchbeacon/config.toml
 EnvironmentFile=-/etc/patchbeacon/database.env
-ExecStart=/opt/patchbeacon/.venv/bin/python -m patchbeacon scan-managed --limit 10
+ExecStart=/opt/patchbeacon/.venv/bin/python -m patchbeacon scan-managed
 TimeoutStartSec=45min
 NoNewPrivileges=true
 PrivateTmp=true
