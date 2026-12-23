@@ -3,6 +3,7 @@ import hashlib
 import re
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 from pathlib import Path
 import httpx
 
@@ -14,10 +15,19 @@ def optional_get(client, url, max_bytes=2 * 1024 * 1024):
             return None
         raise
 
-def verify_hash(payload: bytes, hash_file: bytes):
-    expected = hash_file.decode("ascii").strip().split()[0].lower()
-    if not re.fullmatch(r"[a-f0-9]{64}", expected) or expected != hashlib.sha256(payload).hexdigest():
-        raise ValueError("SHA-256 checksum mismatch")
+HASH_ALGORITHMS = {
+    "sha256": "sha256", "sha384": "sha384", "sha512": "sha512",
+    "sha3-256": "sha3_256", "sha3-512": "sha3_512",
+}
+
+def verify_hash(payload: bytes, hash_file: bytes, algorithm="sha256"):
+    fields = hash_file.decode("ascii").strip().split()
+    if not fields or algorithm not in HASH_ALGORITHMS:
+        raise ValueError("Missing or unsupported checksum")
+    expected = fields[0].lower()
+    actual = hashlib.new(HASH_ALGORITHMS[algorithm], payload).hexdigest()
+    if not re.fullmatch(r"[a-f0-9]+", expected) or expected != actual:
+        raise ValueError("Checksum mismatch")
 
 class ProviderIntegrity:
     def __init__(self, client, metadata):
@@ -41,8 +51,10 @@ class ProviderIntegrity:
             timeout=30, check=True).stdout
 
     def prepare_keys(self):
-        if self.home:
+        if self.home and self.fingerprints:
             return
+        if self.home:
+            self.home.cleanup()
         self.home = tempfile.TemporaryDirectory(prefix="patchbeacon-gpg-")
         for entry in self.keys:
             fingerprint = entry["fingerprint"].upper()
@@ -65,16 +77,26 @@ class ProviderIntegrity:
             self.fingerprints.add(fingerprint)
 
     def verify(self, ref, payload):
-        checksum = optional_get(self.client, ref.hash_url or ref.url + ".sha256")
-        if checksum is not None:
-            verify_hash(payload, checksum)
-        elif self.required:
+        """Return evidence of the integrity checks that actually succeeded."""
+        evidence = {}
+        urls = list(dict.fromkeys([ref.hash_url or ref.url + ".sha256"] +
+                                  [ref.url + "." + algorithm for algorithm in HASH_ALGORITHMS]))
+        for url in urls:
+            algorithm = urlsplit(url).path.rsplit(".", 1)[-1]
+            if algorithm not in HASH_ALGORITHMS:
+                continue
+            checksum = optional_get(self.client, url)
+            if checksum is not None:
+                verify_hash(payload, checksum, algorithm)
+                evidence.update(checksum_algorithm=algorithm, checksum_bytes=checksum)
+                break
+        if not evidence and self.required:
             raise ValueError("Trusted provider checksum is missing")
         signature = optional_get(self.client, ref.signature_url or ref.url + ".asc")
         if signature is None:
             if self.required:
                 raise ValueError("Trusted provider signature is missing")
-            return
+            return evidence
         if not self.keys:
             raise ValueError("Signature exists but no provider key is advertised")
         self.prepare_keys()
@@ -86,5 +108,9 @@ class ProviderIntegrity:
         output = self.gpg("--status-fd", "1", "--verify", str(detached), str(document))
         valid = [line.split() for line in output.decode("utf-8").splitlines()
                  if line.startswith("[GNUPG:] VALIDSIG ")]
-        if not any(parts[2] in self.fingerprints or parts[-1] in self.fingerprints for parts in valid):
-            raise ValueError("Signature not issued by an advertised provider key")
+        for parts in valid:
+            if parts[2] in self.fingerprints or parts[-1] in self.fingerprints:
+                evidence.update(signature_bytes=signature, signing_fingerprint=parts[2],
+                                primary_fingerprint=parts[-1] if parts[-1] in self.fingerprints else parts[2])
+                return evidence
+        raise ValueError("Signature not issued by an advertised provider key")
