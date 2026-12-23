@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh PatchBeacon OSV vendor archives every six hours
+
+[Timer]
+OnCalendar=*-*-* 01,07,13,19:15:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=patchbeacon-osv-sync.service
+
+[Install]
+WantedBy=timers.target
