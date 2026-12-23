@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from patchbeacon.database import make_engine, AdvisoryRevision, Advisory, Provider
 from patchbeacon.persistence import store_document
 from patchbeacon.normalization_v1 import extract, products, statuses, scores, remediations
+from patchbeacon.product_identifiers import extract_identifiers, identifiers
 
 def example(version="2.0", revision="1", tracking_id="test-advisory"):
     product = {"product_id": "pkg", "name": "Example package 1.0",
@@ -32,6 +33,8 @@ def example(version="2.0", revision="1", tracking_id="test-advisory"):
                                   "product_reference": "pkg", "relates_to_product_reference": "os"}]
         vuln["scores"] = [{"products": ["compound"], "cvss_v3": cvss3}]
     else:
+        helper = product["product_identification_helper"]
+        helper["purls"] = [helper.pop("purl"), "pkg:rpm/example@1.0?arch=x86_64"]
         tree["product_paths"] = [{"full_product_name": compound, "beginning_product_reference": "pkg",
                                  "subpaths": [{"category": "installed_on", "next_product_reference": "os"}]}]
         vuln["metrics"] = [{"products": ["compound"], "source": "https://example.org",
@@ -61,6 +64,13 @@ class NormalizationTests(unittest.TestCase):
         self.assertTrue(any(p["relationship"] and "subpaths" in p["relationship"]
                             for p in rows["revision_products"]))
 
+    def test_multiple_product_identifiers(self):
+        helper = example("2.1")["product_tree"]["branches"][0]["branches"][0]["product"]["product_identification_helper"]
+        values = list(extract_identifiers(7, "pkg", helper))
+        self.assertEqual(len(values), 3)
+        self.assertEqual({v["value"] for v in values if v["kind"] == "purl"},
+                         {"pkg:rpm/example@1.0", "pkg:rpm/example@1.0?arch=x86_64"})
+
     def test_empty_and_unresolved_references(self):
         self.assertTrue(all(not values for values in extract(3, {}).values()))
         rows = extract(4, {"vulnerabilities": [{"product_status": {"unknown": ["missing"]},
@@ -83,6 +93,7 @@ class NormalizationDatabaseTests(unittest.TestCase):
                 ids = dict(session.execute(select(AdvisoryRevision.version, AdvisoryRevision.id)
                     .join(Advisory).join(Provider).where(Provider.metadata_url == provider)).all())
                 old, new = ids["1"], ids["2"]
+                self.assertEqual(len(session.execute(select(identifiers).where(identifiers.c.revision_id == new)).all()), 3)
                 self.assertEqual(session.execute(select(statuses.c.status).where(
                     statuses.c.revision_id == old, statuses.c.product_id == "compound")).scalar_one(), "known_affected")
                 self.assertEqual(session.execute(select(statuses.c.status).where(
