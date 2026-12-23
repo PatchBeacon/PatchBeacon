@@ -69,3 +69,5 @@ jobs:
       - run: alembic upgrade head
       - name: Native SSH managed-host end-to-end smoke
         run: bash tests/managed_host_smoke.sh
+      - name: Native REST HTTP authorization smoke
+        run: python tests/api_http_smoke.py
