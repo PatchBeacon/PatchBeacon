@@ -17,7 +17,7 @@ from .repository_intelligence import save_report
 LOG = logging.getLogger(__name__)
 LOCK_ID = 0x50415443484C4E58
 
-def save_inventory(engine, host_key, inventory):
+def save_inventory(engine, host_key, inventory, *, scan_run_id=None):
     require_supported(inventory.distro)
     with engine.begin() as conn:
         distro = inventory.distro
@@ -41,6 +41,12 @@ def save_inventory(engine, host_key, inventory):
                           for i, p in enumerate(inventory.packages[offset:offset+1000], offset)])
         if inventory.repository_report is not None:
             save_report(conn, rid, inventory.repository_report, distro.id)
+        if scan_run_id is not None:
+            if conn.execute(text("""
+                UPDATE host_scan_runs SET snapshot_id=:snapshot,stage='assessment'
+                WHERE id=:run AND host_key=:host AND status='RUNNING' AND snapshot_id IS NULL
+            """),dict(snapshot=rid,run=scan_run_id,host=host_key)).rowcount!=1:
+                raise RuntimeError("Scan ownership lost")
     return rid
 
 def refresh_source(engine, client, name, url, parser, *, archive=False):
