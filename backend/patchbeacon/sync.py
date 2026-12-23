@@ -9,7 +9,7 @@ from .discovery import discover_providers, fetch_provider
 from .downloader import distributions, directory_documents, rolie_documents
 from .integrity import ProviderIntegrity
 from .persistence import store_document
-from .transport import PublicClient
+from .transport import PublicClient, RateLimited
 from .validation import DocumentValidator
 
 LOG = logging.getLogger(__name__)
@@ -81,6 +81,8 @@ def sync_provider(engine, client, validator, provider_url, counts):
                             counts.imported += 1
                         else:
                             counts.unchanged += 1
+                    except RateLimited:
+                        raise
                     except Exception as exc:
                         counts.errors += 1
                         LOG.warning("Advisory import failed: %s (%s)", ref.url, type(exc).__name__)
@@ -103,7 +105,7 @@ def synchronize(settings):
                 with engine.begin() as conn:
                     conn.execute(text("UPDATE sync_runs SET status='interrupted', finished_at=now() WHERE status='running'"))
                     run_id = conn.execute(text("INSERT INTO sync_runs (status) VALUES ('running') RETURNING id")).scalar_one()
-                with PublicClient(settings.timeout_seconds) as client:
+                with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
                     validator = DocumentValidator(client)
                     try:
                         urls = discover_providers(client, settings.provider_metadata_url, settings.aggregator_url)
