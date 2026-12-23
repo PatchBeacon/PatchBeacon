@@ -1,0 +1,23 @@
+# Copy to /etc/patchbeacon/repository-trust.toml, owned by the administrator.
+# Entries are opt-in. Match IDs and sanitized endpoints using the repositories CLI.
+# Obtain the key and independently verify the full primary fingerprint first.
+# The same policy is reused automatically for subsequent scans.
+max_artifacts = 20
+
+# [[repositories]]
+# distribution = "debian"
+# release = "12"
+# repository_id = "apt:REPLACE_WITH_DISCOVERED_ID"
+# match_url = "https://download.docker.com/linux/debian"
+# base_url = "https://download.docker.com/linux/debian"
+# suite = "bookworm"
+# component = "stable"
+# architecture = "amd64"
+# keyring = "/etc/patchbeacon/trusted-keys/docker.asc"
+# fingerprints = ["REPLACE_WITH_INDEPENDENTLY_VERIFIED_PRIMARY_FINGERPRINT"]
+# max_metadata_age_days = 30
+
+# RPM repositories: omit suite/component/architecture. Use the actual public
+# expanded HTTPS repository root as base_url (not a mirrorlist or metalink).
+# match_url may be the configured unexpanded endpoint.
+# Pacman repositories: set database = "core" (defaults to repository_id).
