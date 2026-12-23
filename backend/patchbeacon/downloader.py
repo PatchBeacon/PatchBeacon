@@ -50,7 +50,7 @@ def rolie_documents(client, first_url: str):
             src = https_url(urljoin(base, entry["content"]["src"]))
             links = entry.get("link", [])
             hashes = [https_url(urljoin(base, link["href"])) for link in links
-                      if link.get("rel") == "hash" and urlsplit(link["href"]).path.endswith(".sha256")]
+                      if link.get("rel") == "hash" and urlsplit(link["href"]).path.endswith((".sha256", ".sha512", ".sha384", ".sha3-256", ".sha3-512"))]
             signatures = [https_url(urljoin(base, link["href"])) for link in links
                           if link.get("rel") == "signature"]
             yield DocumentRef(src, entry.get("updated"), hashes[0] if hashes else src + ".sha256",
