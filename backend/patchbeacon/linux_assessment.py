@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from sqlalchemy import text
 from .linux_inventory import Distribution, Package
-from .release_policy import require_supported
+from .release_policy import require_supported, supported_release
+from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
 from .package_matching import evaluate, Rule, Finding, Status, FixAvailability
 
@@ -12,7 +13,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
     """Return findings, not a clean bill of health for unmatched packages.
 
     Evidence is operator-verified input keyed by package ordinal. Automatic
-    repository provenance and candidate collection are deliberately separate.
+    cache observations are separate from definitive provenance and live availability.
     Candidate versions must use the rule's package kind (source or binary).
     """
     evidence = evidence or {}
@@ -23,6 +24,10 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         """), {"id": snapshot_id}).scalar_one()
         distro = Distribution(**row)
         require_supported(distro)
+        if upstream_release and not supported_release("debian", upstream_release):
+            raise ValueError("Unsupported Debian reference release")
+        repository_report = load_report(conn, snapshot_id)
+        intelligence = RepositoryIntelligence(distro, repository_report, now)
         parent, parent_release = ("arch", "rolling") if distro.id == "manjaro" else (
             ("debian", upstream_release) if distro.id == "kali" and upstream_release else ("", ""))
         total = conn.execute(text("""
@@ -67,9 +72,12 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     candidate_scope_verified=proof.get(rule.package_kind + "_candidate_scope_verified") is True,
                     repository_checked=proof.get("repository_checked") is True,
                     verified_scopes=tuple(scopes))
+            repository = intelligence.inspect(package, rule)
+            if now - row["checked_at"] > timedelta(hours=24):
+                repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
             findings.append(dict(package_ordinal=ordinal, package=package.name,
                 installed_version=package.version, cve=rule.cve, vendor_source=row["source"],
-                fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, **asdict(finding)))
+                fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, **asdict(finding)))
         cve_refs = {}
         cves = sorted({item["cve"] for item in findings})
         if cves:
@@ -83,7 +91,19 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             """), {"cves": cves}).mappings():
                 cve_refs.setdefault(ref["cve_id"], []).append(
                     {key: ref[key] for key in ("tracking_id", "provider", "revision_id")})
+        update_candidates = []
+        for row in conn.execute(text("""
+            SELECT ordinal,name,version,architecture,source_name,source_version,vendor
+            FROM linux_inventory_packages WHERE snapshot_id=:id ORDER BY ordinal
+        """), {"id":snapshot_id}).mappings():
+            package = Package(**{key:row[key] for key in ("name","version","architecture","source_name","source_version","vendor")})
+            candidates = intelligence.updates(package)
+            if candidates:
+                update_candidates.append(dict(package_ordinal=row["ordinal"],package=package.name,
+                    installed_version=package.version,candidates=candidates))
     return dict(snapshot_id=snapshot_id, distribution=distro.id, release=distro.release,
                 installed_packages=total, packages_with_rules=len(matched),
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
+                repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k != "candidates"},
+                repository_update_candidates=update_candidates,
                 coverage_warning="Missing rules do not mean not affected.")
