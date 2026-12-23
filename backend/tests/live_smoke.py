@@ -14,7 +14,7 @@ def main():
     settings = load_settings()
     engine = make_engine(settings.database_url)
     try:
-        with PublicClient(settings.timeout_seconds) as client:
+        with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
             providers = discover_providers(client, settings.provider_metadata_url, settings.aggregator_url)
             assert settings.provider_metadata_url in providers and len(providers) > 1
             print(f"Discovered {len(providers)} providers", flush=True)
