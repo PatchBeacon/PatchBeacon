@@ -84,3 +84,5 @@ For managed monitoring, follow [managed hosts](managed-hosts.md) to register SSH
 For optional outbound notifications, follow [notifications](notifications.md) and enable patchbeacon-notification.timer after configuring recipients and migrating to schema 0011. No outbound notification channel is enabled by default.
 
 To enable the versioned REST API, migrate to schema 0012, install the new Python dependencies, bootstrap a local administrator and follow [REST API](rest-api.md) for the loopback Uvicorn service and Apache HTTPS proxy. Update the installed host-scan unit to remove its aggregate timeout and reload systemd.
+
+Install the native Apache frontend using [web interface](web-interface.md). Publish only the frontend directory and use patchbeacon-web.example.conf instead of the API-only proxy snippet.
