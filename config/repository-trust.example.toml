@@ -3,6 +3,7 @@
 # Obtain the key and independently verify the full primary fingerprint first.
 # The same policy is reused automatically for subsequent scans.
 max_artifacts = 20
+builtin_docker = true
 
 # [[repositories]]
 # distribution = "debian"
@@ -14,6 +15,7 @@ max_artifacts = 20
 # component = "stable"
 # architecture = "amd64"
 # keyring = "/etc/patchbeacon/trusted-keys/docker.asc"
+# Alternatively use key_url = "https://vendor.example/public-key.asc" instead of keyring.
 # fingerprints = ["REPLACE_WITH_INDEPENDENTLY_VERIFIED_PRIMARY_FINGERPRINT"]
 # max_metadata_age_days = 30
 
