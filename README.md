@@ -1,10 +1,20 @@
 # PatchBeacon
 
+[Deutsch](README.de.md)
+
 [![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./LICENSE)
 
 A centralized vulnerability and patch monitoring
 platform for Linux infrastructures.
 
+
+## Backend development preview
+
+The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, a configurable BSI CERT-Bund and aggregator connection, immutable revision storage, and a 30-minute systemd timer. It is not production-ready yet.
+
+- [Installation and configuration](docs/en/installation.md)
+- [Backend architecture](docs/en/architecture.md)
+- [German documentation](docs/de/installation.md)
 
 ## License
 
@@ -30,4 +40,4 @@ This project is source-available and is not licensed under an OSI-approved open-
 
 Additional enterprise features may be offered under a separate commercial license.
 
-See the (./LICENSE) file for the complete license terms.
+See the [LICENSE](./LICENSE) file for the complete license terms.
