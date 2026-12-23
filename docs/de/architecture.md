@@ -69,3 +69,7 @@ Migration 0011 ergänzt deduplizierte Ereignisse, Kanalregistrierung und eine da
 ## API und überwachte Worker-Prozesse
 
 Migration 0012 ergänzt optionale Host-Timeouts, persistente Scan-Anforderungen, lokale Benutzer, gehashte Sitzungen, Anmeldelimits und administrative Audit-Einträge. Der Scheduler überwacht eigene Linux-Prozessgruppen mit einem Standard-Timeout von 600 Sekunden pro Host. FastAPI stellt versionierte JSON-Routen mit instanzweiten Admin-/Operator-/Viewer-Rollen bereit; Uvicorn lauscht nur auf Loopback hinter Apache HTTPS. API-Anfragen planen Scans ein, statt selbst SSH auszuführen. Siehe [REST-API](rest-api.md).
+
+## Natives Frontend
+
+Das statische HTML-/CSS-/JavaScript-Modulfrontend läuft über Apache auf derselben HTTPS-Origin wie /api/v1. Sprach- und Designwechsel benötigen keinen Build-Dienst. Bearer-Sitzungen bleiben ausschließlich im Browser-Arbeitsspeicher. API-RBAC bleibt maßgeblich. Siehe [Weboberfläche](web-interface.md).
