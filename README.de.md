@@ -18,6 +18,7 @@ Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, Po
 - [Unterstützte Linux-Releases (ab 2018)](docs/de/supported-linux.md)
 - [Live-Repository-Prüfung und Vertrauen](docs/de/repository-trust.md)
 - [Zentrale Host-Verwaltung und CVE-Befundhistorie](docs/de/managed-hosts.md)
+- [Notification Engine und Benachrichtigungskanäle](docs/de/notifications.md)
 
 ## KI-gestützte Entwicklung
 
