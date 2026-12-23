@@ -1,0 +1,261 @@
+"""Central host registry and serialized, recoverable scan execution."""
+from contextlib import contextmanager
+from dataclasses import dataclass, asdict
+from pathlib import Path
+import logging
+import re
+from sqlalchemy import text, bindparam
+from sqlalchemy.dialects.postgresql import JSONB
+from .ssh_inventory import SSHTarget, collect, run
+from .installed_integrity import audit_inventory
+from .repository_live import collect_live
+from .linux_storage import save_inventory
+from .linux_assessment import assess_snapshot
+from .assessment_history import persist_assessment
+from .release_policy import supported_release
+
+LOG=logging.getLogger(__name__)
+# Dedicated session lock, distinct from feed synchronization locks.
+LOCK=0x504154434853434E
+DEFAULT_POLICY=Path("/etc/patchbeacon/repository-trust.toml")
+
+class SchedulerBusy(RuntimeError):
+    pass
+
+@contextmanager
+def scheduler_lock(engine):
+    """No transaction is held across SSH/network operations."""
+    with engine.connect() as conn:
+        acquired=conn.execute(text("SELECT pg_try_advisory_lock(:id)"),{"id":LOCK}).scalar_one()
+        conn.commit()
+        if not acquired:
+            raise SchedulerBusy("Another managed scan or configuration operation is active")
+        try:
+            yield conn
+        finally:
+            try:
+                if conn.in_transaction():
+                    conn.rollback()
+                released=conn.execute(text("SELECT pg_advisory_unlock(:id)"),{"id":LOCK}).scalar_one()
+                conn.commit()
+                if not released:
+                    conn.invalidate()
+            except Exception:
+                # A session lock must never be returned to the connection pool.
+                conn.invalidate()
+
+@dataclass(frozen=True)
+class HostConfig:
+    host_key: str
+    hostname: str
+    username: str
+    identity_file: str
+    known_hosts: str
+    port: int = 22
+    interval_minutes: int = 30
+    cache_only: bool = False
+    live_policy: str | None = None
+    verify_installed: int | None = None
+    upstream_release: str | None = None
+
+    def validate(self):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",self.host_key):
+            raise ValueError("Invalid host identifier")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}",self.hostname):
+            raise ValueError("Invalid hostname")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}",self.username) or self.username=="root":
+            raise ValueError("A non-root SSH account is required")
+        if type(self.port) is not int or not 1<=self.port<=65535:
+            raise ValueError("Invalid port")
+        if type(self.interval_minutes) is not int or not 5<=self.interval_minutes<=10080:
+            raise ValueError("Invalid scan interval")
+        if type(self.cache_only) is not bool or (self.cache_only and self.live_policy):
+            raise ValueError("Incompatible live repository settings")
+        if self.verify_installed is not None and (type(self.verify_installed) is not int or not 1<=self.verify_installed<=1000):
+            raise ValueError("Invalid integrity limit")
+        if self.upstream_release is not None and not supported_release("debian",self.upstream_release):
+            raise ValueError("Invalid Kali reference release")
+        for value in (self.identity_file,self.known_hosts,self.live_policy):
+            if value is None:
+                continue
+            # OpenSSH expands special tokens in paths; accept literal safe paths only.
+            if not re.fullmatch(r"/[A-Za-z0-9_./-]+",value) or not Path(value).is_file():
+                raise ValueError("Absolute existing local file required")
+        if Path(self.identity_file).stat().st_mode & 0o077:
+            raise ValueError("SSH private key must not be group/world accessible")
+
+    def target(self):
+        return SSHTarget(self.hostname,self.username,Path(self.known_hosts),Path(self.identity_file),self.port)
+
+def register_host(engine,config,*,replace=False):
+    config.validate()
+    with scheduler_lock(engine) as conn, conn.begin():
+        current=conn.execute(text("SELECT host_key FROM managed_hosts WHERE host_key=:host_key"),
+                             {"host_key":config.host_key}).scalar_one_or_none()
+        if current and not replace:
+            raise ValueError("Host already registered")
+        if replace and not current:
+            raise ValueError("Host not registered")
+        if current:
+            # Preserve identity/history and enabled state. Explicit replacement
+            # means the administrator asserts this is the same logical host.
+            conn.execute(text("""
+                UPDATE managed_hosts SET hostname=:hostname,username=:username,port=:port,
+                    identity_file=:identity_file,known_hosts=:known_hosts,interval_minutes=:interval_minutes,
+                    cache_only=:cache_only,live_policy=:live_policy,verify_installed=:verify_installed,
+                    upstream_release=:upstream_release,updated_at=now(),next_scan_at=now()
+                WHERE host_key=:host_key
+            """),asdict(config))
+        else:
+            conn.execute(text("""
+                INSERT INTO managed_hosts(host_key,hostname,username,port,identity_file,known_hosts,
+                    interval_minutes,cache_only,live_policy,verify_installed,upstream_release)
+                VALUES (:host_key,:hostname,:username,:port,:identity_file,:known_hosts,
+                    :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release)
+            """),asdict(config))
+
+def set_enabled(engine,host_key,enabled):
+    with scheduler_lock(engine) as conn, conn.begin():
+        if conn.execute(text("""
+            UPDATE managed_hosts SET enabled=:enabled,updated_at=now(),
+                next_scan_at=CASE WHEN :enabled THEN now() ELSE next_scan_at END
+            WHERE host_key=:host
+        """),dict(host=host_key,enabled=enabled)).rowcount!=1:
+            raise ValueError("Unknown host")
+
+def list_hosts(engine):
+    with engine.connect() as conn:
+        return [dict(row) for row in conn.execute(text("""
+            SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
+                h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,
+                r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
+                r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
+                a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at
+            FROM managed_hosts h
+            LEFT JOIN LATERAL (SELECT id,status,finished_at,snapshot_id FROM host_scan_runs
+                WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
+            LEFT JOIN LATERAL (SELECT id,status_counts,assessed_at FROM host_assessments
+                WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
+            ORDER BY h.host_key
+        """)).mappings()]
+
+def recover_abandoned(conn):
+    # Only called under the scheduler lock. A prior process may have died
+    # after persisting an inventory but before completing the assessment.
+    with conn.begin():
+        conn.execute(text("""
+            WITH abandoned AS (
+                UPDATE host_scan_runs SET status='ABANDONED',finished_at=now(),error_code='worker_interrupted'
+                WHERE status='RUNNING' RETURNING host_key
+            )
+            UPDATE managed_hosts SET next_scan_at=now()
+            WHERE host_key IN (SELECT host_key FROM abandoned)
+        """))
+
+def claim(conn,host,trigger):
+    config=HostConfig(**{k:host[k] for k in HostConfig.__dataclass_fields__})
+    settings={k:v for k,v in asdict(config).items() if k not in ("identity_file","known_hosts","live_policy")}
+    with conn.begin():
+        rid=conn.execute(text("""
+            INSERT INTO host_scan_runs(host_key,trigger,status,stage,settings)
+            VALUES (:host,:trigger,'RUNNING','inventory',:settings) RETURNING id
+        """).bindparams(bindparam("settings",type_=JSONB)),
+            dict(host=config.host_key,trigger=trigger,settings=settings)).scalar_one()
+    return rid,config
+
+def finish(conn,run_id,host,status,stage,error=None):
+    if conn.execute(text("""
+        UPDATE host_scan_runs SET status=:status,stage=:stage,error_code=:error,finished_at=now()
+        WHERE id=:id AND status='RUNNING'
+    """),dict(id=run_id,status=status,stage=stage,error=error)).rowcount!=1:
+        raise RuntimeError("Scan ownership lost")
+    interval=min(5,host.interval_minutes) if status=="FAILED" else host.interval_minutes
+    conn.execute(text("""
+        UPDATE managed_hosts SET next_scan_at=now()+make_interval(mins=>:interval) WHERE host_key=:host
+    """),dict(interval=interval,host=host.host_key))
+
+def collect_managed(host,settings):
+    host.validate()
+    target=host.target()
+    # User aliases can still resolve to UID 0; refuse those too.
+    if run(target,("id","-u")).strip()=="0":
+        raise ValueError("Refusing privileged SSH account")
+    inventory=collect(target)
+    report=inventory.repository_report
+    if host.verify_installed is not None:
+        report.installed_integrity=audit_inventory(lambda command:run(target,command),
+            inventory.distro,inventory.packages,host.verify_installed)
+    if not host.cache_only:
+        policy=Path(host.live_policy) if host.live_policy else DEFAULT_POLICY if DEFAULT_POLICY.is_file() else None
+        collect_live(inventory.distro,inventory.packages,report,policy,architecture=inventory.architecture,
+            host_key=host.host_key,timeout=settings.timeout_seconds,rate=settings.requests_per_second)
+    return inventory
+
+def scan_status(report):
+    """Completed processing does not mean complete vulnerability coverage."""
+    distro=report["distribution"]
+    if distro in ("debian","arch"):
+        names=(distro,)
+    elif distro=="fedora":
+        names=("fedora-",)
+    elif distro in ("kali","manjaro"):
+        names=()
+    else:
+        names=("osv-"+distro,)
+    has_feed=any(f["recently_checked"] and any(f["source"]==n or (n.endswith("-") and f["source"].startswith(n))
+        for n in names) for f in report["feed_versions"])
+    observation=report.get("repository_observation")
+    if (not has_feed or any(f["status"]=="UNKNOWN" for f in report["findings"])
+            or observation is None or observation.get("issues")):
+        return "PARTIAL"
+    return "COMPLETED"
+
+def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
+    rid,config=claim(conn,host,trigger)
+    stage="inventory"
+    snapshot_id=None
+    try:
+        inventory=collector(config,settings)
+        stage="persist_inventory"
+        snapshot_id=save_inventory(engine,config.host_key,inventory)
+        with conn.begin():
+            if conn.execute(text("""
+                UPDATE host_scan_runs SET snapshot_id=:snapshot,stage='assessment'
+                WHERE id=:id AND status='RUNNING'
+            """),dict(id=rid,snapshot=snapshot_id)).rowcount!=1:
+                raise RuntimeError("Scan ownership lost")
+        stage="assessment"
+        report=assess_snapshot(engine,snapshot_id,upstream_release=config.upstream_release)
+        stage="persist_assessment"
+        status=scan_status(report)
+        with conn.begin():
+            aid=persist_assessment(conn,report,scan_run_id=rid)
+            finish(conn,rid,config,status,"done")
+        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid)
+    except Exception as exc:
+        # Never expose credentials, command lines or remote output in history.
+        code=type(exc).__name__
+        LOG.warning("Managed scan %s failed at %s (%s)",rid,stage,code)
+        with conn.begin():
+            finish(conn,rid,config,"FAILED",stage,code)
+        return dict(run_id=rid,host_key=config.host_key,status="FAILED",stage=stage,error_code=code,
+                    snapshot_id=snapshot_id)
+
+def scan_hosts(engine,settings,*,host_key=None,limit=10,collector=collect_managed):
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("Scan limit must be 1..100")
+    with scheduler_lock(engine) as conn:
+        recover_abandoned(conn)
+        with conn.begin():
+            if host_key is not None:
+                rows=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:host"),
+                                  {"host":host_key}).mappings().all()
+                if not rows:
+                    raise ValueError("Unknown host")
+            else:
+                rows=conn.execute(text("""
+                    SELECT * FROM managed_hosts WHERE enabled AND next_scan_at<=now()
+                    ORDER BY next_scan_at,host_key LIMIT :limit
+                """),{"limit":limit}).mappings().all()
+        trigger="manual" if host_key is not None else "scheduled"
+        return [execute_scan(engine,conn,row,trigger,settings,collector=collector) for row in rows]
