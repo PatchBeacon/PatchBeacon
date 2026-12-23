@@ -7,3 +7,5 @@ url = "postgresql+psycopg://patchbeacon@localhost:5432/patchbeacon"
 provider_metadata_url = "https://wid.cert-bund.de/.well-known/csaf/provider-metadata.json"
 aggregator_url = "https://wid.cert-bund.de/.well-known/csaf-aggregator/aggregator.json"
 timeout_seconds = 60
+# Maximum requests per second per public hostname.
+requests_per_second = 5
