@@ -13,7 +13,7 @@ from sqlalchemy import text
 from patchbeacon.database import make_engine
 from patchbeacon.managed_hosts import (HostConfig, register_host, set_enabled, list_hosts,
     scan_hosts, scheduler_lock, SchedulerBusy, claim)
-from patchbeacon.assessment_history import history, assessment_details, assess_and_store
+from patchbeacon.assessment_history import history, assessment_details, assess_and_store, cve_history
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.ssh_inventory import Inventory
 from patchbeacon.repository_inventory import RepositoryReport
@@ -161,3 +161,6 @@ class ManagedTests(unittest.TestCase):
         self.assertEqual(assessment_details(self.engine,scan["assessment_id"],cve=cve)["findings"],old["findings"])
         self.assertEqual(assessment_details(self.engine,proven["assessment_id"],offset=1)["findings"],[])
         self.assertEqual(len(history(self.engine,self.name)["assessments"]),3)
+        timeline=cve_history(self.engine,self.name,cve)
+        self.assertEqual([o["findings"][0]["status"] for o in timeline["observations"]],["NOT_AFFECTED","VULNERABLE","UNKNOWN"])
+        self.assertTrue(all(o["observation"]=="NOT_OBSERVED" for o in cve_history(self.engine,self.name,"CVE-2025-9999")["observations"]))
