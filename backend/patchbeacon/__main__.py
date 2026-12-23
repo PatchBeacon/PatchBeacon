@@ -16,6 +16,8 @@ from .repository_intelligence import load_report
 from .repository_live import collect_live, load_policy
 from .repository_trust import KeyVerifier
 from .release_policy import supported_release
+from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, scan_hosts, SchedulerBusy
+from .assessment_history import assess_and_store, history, assessment_details, STATUSES
 
 def main():
     parser = argparse.ArgumentParser(prog="patchbeacon")
@@ -44,12 +46,44 @@ def main():
     scan.add_argument("--host-key", required=True, help="Stable local identifier for this managed host")
     assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
     assess.add_argument("--snapshot-id", type=int, required=True)
+    assess.add_argument("--store", action="store_true", help="Append an immutable assessment observation")
     assess.add_argument("--evidence-file", type=Path, help="Optional verified per-package provenance and candidate evidence (JSON)")
     assess.add_argument("--upstream-release", help="Explicit Debian release for Kali reference-only cross-check")
     repositories = commands.add_parser("repositories", help="Show repository observations for an inventory snapshot")
     repositories.add_argument("--snapshot-id", type=int, required=True)
     trust = commands.add_parser("check-repository-policy", help="Validate local repository trust configuration without networking")
     trust.add_argument("--policy", type=Path, default=Path("/etc/patchbeacon/repository-trust.toml"))
+    add = commands.add_parser("host-add", help="Register a managed SSH host")
+    add.add_argument("--host-key", required=True)
+    add.add_argument("--host", required=True)
+    add.add_argument("--user", required=True)
+    add.add_argument("--port", type=int, default=22)
+    add.add_argument("--identity-file", required=True)
+    add.add_argument("--known-hosts", required=True)
+    add.add_argument("--interval-minutes", type=int, default=30)
+    add.add_argument("--verify-installed", type=int)
+    add.add_argument("--upstream-release")
+    add.add_argument("--replace", action="store_true", help="Explicitly replace settings for the same logical host")
+    mode = add.add_mutually_exclusive_group()
+    mode.add_argument("--cache-only", action="store_true")
+    mode.add_argument("--live-policy")
+    commands.add_parser("host-list", help="List managed hosts and latest status")
+    for action in ("host-enable","host-disable"):
+        entry = commands.add_parser(action)
+        entry.add_argument("--host-key", required=True)
+    managed = commands.add_parser("scan-managed", help="Scan due hosts or one explicitly selected host")
+    managed.add_argument("--host-key")
+    managed.add_argument("--limit", type=int, default=10)
+    hist = commands.add_parser("host-history", help="List scan attempts and historical assessments")
+    hist.add_argument("--host-key", required=True)
+    hist.add_argument("--limit", type=int, default=50)
+    hist.add_argument("--offset", type=int, default=0)
+    detail = commands.add_parser("assessment-show", help="Read stored assessment and paginated findings")
+    detail.add_argument("--assessment-id", type=int, required=True)
+    detail.add_argument("--cve")
+    detail.add_argument("--status", choices=STATUSES)
+    detail.add_argument("--limit", type=int, default=100)
+    detail.add_argument("--offset", type=int, default=0)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -72,6 +106,39 @@ def main():
                                   builtin_distribution=official),indent=2))
             return 0
         settings = load_settings(args.config)
+        if args.command in ("host-add","host-list","host-enable","host-disable","scan-managed","host-history","assessment-show"):
+            engine=make_engine(settings.database_url)
+            try:
+                if args.command=="host-add":
+                    config=HostConfig(args.host_key,args.host,args.user,args.identity_file,args.known_hosts,
+                        args.port,args.interval_minutes,args.cache_only,args.live_policy,args.verify_installed,args.upstream_release)
+                    register_host(engine,config,replace=args.replace)
+                    result={"host_key":args.host_key,"registered":True}
+                elif args.command=="host-list":
+                    result=list_hosts(engine)
+                elif args.command in ("host-enable","host-disable"):
+                    enabled=args.command=="host-enable"
+                    set_enabled(engine,args.host_key,enabled)
+                    result={"host_key":args.host_key,"enabled":enabled}
+                elif args.command=="scan-managed":
+                    try:
+                        result=scan_hosts(engine,settings,host_key=args.host_key,limit=args.limit)
+                    except SchedulerBusy:
+                        if args.host_key:
+                            raise
+                        print(json.dumps({"skipped":"scheduler_busy"}))
+                        return 0
+                    print(json.dumps(result,indent=2,default=str))
+                    return 1 if any(r["status"]=="FAILED" for r in result) else 0
+                elif args.command=="host-history":
+                    result=history(engine,args.host_key,limit=args.limit,offset=args.offset)
+                else:
+                    result=assessment_details(engine,args.assessment_id,cve=args.cve,status=args.status,
+                                              limit=args.limit,offset=args.offset)
+                print(json.dumps(result,indent=2,default=str))
+                return 0
+            finally:
+                engine.dispose()
         if args.command == "sync":
             return 1 if synchronize(settings).errors else 0
         if args.command == "sync-linux":
@@ -101,7 +168,8 @@ def main():
                 raise ValueError("Evidence must be a JSON object")
             engine = make_engine(settings.database_url)
             try:
-                print(json.dumps(assess_snapshot(engine, args.snapshot_id, evidence, upstream_release=args.upstream_release), indent=2))
+                assessor = assess_and_store if args.store else assess_snapshot
+                print(json.dumps(assessor(engine, args.snapshot_id, evidence, upstream_release=args.upstream_release), indent=2))
             finally:
                 engine.dispose()
             return 0
