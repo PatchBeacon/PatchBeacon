@@ -22,7 +22,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now patchbeacon-api.service
 ```
 
-Der Dienst lauscht ausschließlich auf 127.0.0.1:8765. Das [Apache-Proxy-Beispiel](../../deploy/apache/patchbeacon-api.example.conf) in einen bestehenden HTTPS-VirtualHost mit gültigem Zertifikat, mod_proxy, mod_proxy_http und mod_headers einbinden. Zugriff auf das Management-Netz begrenzen. Uvicorn nicht direkt veröffentlichen und keine unverschlüsselte HTTP-API anbieten. Der Loopback-Listener setzt vertrauenswürdige lokale Betriebssystembenutzer voraus. Für das spätere Frontend dieselbe HTTPS-Origin verwenden; CORS ist nicht aktiviert. Authorization-Header und Request-Bodies niemals protokollieren. Das Beispiel ist ein Proxy-Ausschnitt, kein vollständiger TLS-VirtualHost oder Webfrontend.
+Der Dienst lauscht ausschließlich auf 127.0.0.1:8765. Das [Apache-Proxy-Beispiel](../../deploy/apache/patchbeacon-api.example.conf) in einen bestehenden HTTPS-VirtualHost mit gültigem Zertifikat, mod_proxy, mod_proxy_http und mod_headers einbinden. Zugriff auf das Management-Netz begrenzen. Uvicorn nicht direkt veröffentlichen und keine unverschlüsselte HTTP-API anbieten. Der Loopback-Listener setzt vertrauenswürdige lokale Betriebssystembenutzer voraus. Für das Frontend dieselbe HTTPS-Origin verwenden; CORS ist nicht aktiviert. Authorization-Header und Request-Bodies niemals protokollieren. Das Beispiel ist ein Proxy-Ausschnitt, kein vollständiger TLS-VirtualHost oder Webfrontend.
 
 ## Rollen
 
@@ -38,7 +38,7 @@ Die Rollen gelten für die gesamte Instanz. Host-/Gruppenrechte, SSO, MFA und LD
 
 ## Anmeldung
 
-POST /api/v1/auth/login erwartet JSON mit username und password und liefert access_token, token_type, expires_at und role. Das Token bei geschützten Anfragen im Header Authorization: Bearer TOKEN mitsenden. Keine Zugangsdaten in URLs oder Browser-Tokens in persistentem localStorage speichern. Das Frontend ist noch nicht implementiert; künftige Browser-Tokens im Speicher halten oder eine gesicherte Sitzungsschicht entwerfen. Tokens bestehen aus 32 zufälligen Bytes, laufen nach acht Stunden ab und werden nur als SHA-256-Hash gespeichert. Passwörter verwenden Argon2id (64 MiB, drei Iterationen, Parallelität 2). Die Anmeldung begrenzt auf fünf Fehlversuche je bekanntem aktivem Konto in 15 Minuten und 60 Versuche pro Minute instanzweit. Erfolgreiche Anmeldung setzt den Kontozähler zurück. Das einfache Limit kann für vorübergehende Anmeldeblockaden missbraucht werden; API-Zugriff einschränken und gegebenenfalls zusätzliche Proxy-Schutzmaßnahmen vorsehen.
+POST /api/v1/auth/login erwartet JSON mit username und password und liefert access_token, token_type, expires_at und role. Das Token bei geschützten Anfragen im Header Authorization: Bearer TOKEN mitsenden. Keine Zugangsdaten in URLs oder Browser-Tokens in persistentem localStorage speichern. Das native Frontend hält Tokens ausschließlich im Arbeitsspeicher. Siehe [Weboberfläche](web-interface.md). Tokens bestehen aus 32 zufälligen Bytes, laufen nach acht Stunden ab und werden nur als SHA-256-Hash gespeichert. Passwörter verwenden Argon2id (64 MiB, drei Iterationen, Parallelität 2). Die Anmeldung begrenzt auf fünf Fehlversuche je bekanntem aktivem Konto in 15 Minuten und 60 Versuche pro Minute instanzweit. Erfolgreiche Anmeldung setzt den Kontozähler zurück. Das einfache Limit kann für vorübergehende Anmeldeblockaden missbraucht werden; API-Zugriff einschränken und gegebenenfalls zusätzliche Proxy-Schutzmaßnahmen vorsehen.
 
 POST /auth/logout widerruft das aktuelle Token. POST /auth/password erwartet old_password und new_password und widerruft bei Erfolg alle Sitzungen. Rollen-, Aktivierungs- oder Passwortänderungen widerrufen ebenfalls alle betroffenen Sitzungen. Bereits laufende Anfragen können nach einem Widerruf noch fertig werden. Der letzte aktive Administrator kann weder deaktiviert noch herabgestuft werden. Administrative Benutzer- und Hoständerungen sowie Scan-Aufträge werden mit Akteur, Aktion, Ziel und Zeit protokolliert, ohne Zugangsdaten.
 
@@ -53,7 +53,8 @@ Alle Pfade relativ zu /api/v1.
 | GET /health | öffentlich |
 | POST /auth/login | öffentlich |
 | GET /auth/me; POST /auth/logout; POST /auth/password | viewer |
-| GET /overview; GET /hosts | viewer |
+| GET /overview; GET /hosts; GET /findings | viewer |
+| GET /hosts/{host_key}/config | admin |
 | GET /hosts/{host_key}/history | viewer |
 | GET /hosts/{host_key}/cves/{cve} | viewer |
 | GET /assessments/{assessment_id} | viewer |
@@ -90,6 +91,6 @@ Weitere optionale Felder: port, cache_only, live_policy, verify_installed, upstr
 
 ## Betriebsgrenzen
 
-Die API nutzt den bestehenden Dienstbenutzer und die bestehende Datenbankrolle; angemeldete Benutzer lesen instanzweit. Für geschützte Einzelinstanzen innerhalb einer administrativen Vertrauensdomäne vorgesehen. Getrennte Datenbankrollen nach Least Privilege, Host-ACLs, stärkere Missbrauchsbegrenzung, MFA/SSO, Bearbeitung der Notification-Richtlinien über die API, automatisches Schlüssel-Onboarding und vollständiges Browser-Frontend fehlen noch. Dies ist kein unabhängiges Security-Audit. Produktive TLS-Zertifikate und Netzwerkbeschränkungen muss der Administrator konfigurieren. Die Backend-Tests prüfen PostgreSQL, Rechte und lokales HTTP; sie zertifizieren nicht jede Apache-/TLS-Installation.
+Die API nutzt den bestehenden Dienstbenutzer und die bestehende Datenbankrolle; angemeldete Benutzer lesen instanzweit. Für geschützte Einzelinstanzen innerhalb einer administrativen Vertrauensdomäne vorgesehen. Getrennte Datenbankrollen nach Least Privilege, Host-ACLs, stärkere Missbrauchsbegrenzung, MFA/SSO, Bearbeitung der Notification-Richtlinien über die API, automatisches Schlüssel-Onboarding fehlen noch. Das native Browser-Frontend ist verfügbar; siehe [Weboberfläche](web-interface.md). Dies ist kein unabhängiges Security-Audit. Produktive TLS-Zertifikate und Netzwerkbeschränkungen muss der Administrator konfigurieren. Die Backend-Tests prüfen PostgreSQL, Rechte und lokales HTTP; sie zertifizieren nicht jede Apache-/TLS-Installation.
 
 Siehe [Host-Verwaltung](managed-hosts.md) und [Benachrichtigungen](notifications.md).
