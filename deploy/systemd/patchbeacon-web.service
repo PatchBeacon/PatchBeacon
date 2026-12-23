@@ -1,0 +1,21 @@
+[Unit]
+Description=PatchBeacon dedicated Apache HTTPS web server
+After=network.target patchbeacon-api.service
+Wants=patchbeacon-api.service
+
+[Service]
+Type=simple
+RuntimeDirectory=patchbeacon-web
+RuntimeDirectoryMode=0755
+ExecStartPre=/usr/sbin/apache2 -f /etc/patchbeacon/apache.conf -t
+ExecStart=/usr/sbin/apache2 -f /etc/patchbeacon/apache.conf -DFOREGROUND
+ExecReload=/usr/sbin/apache2 -f /etc/patchbeacon/apache.conf -k graceful
+Restart=on-failure
+RestartSec=3s
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
