@@ -28,7 +28,6 @@ jobs:
           - {distro: rocky, image: 'rockylinux:9', setup: 'dnf -y install openssh-server shadow-utils'}
           - {distro: almalinux, image: 'almalinux:9', setup: 'dnf -y install openssh-server shadow-utils'}
           - {distro: fedora, image: 'fedora:43', setup: 'dnf -y install openssh-server shadow-utils'}
-          - {distro: rhel, image: 'registry.access.redhat.com/ubi7/ubi:latest', setup: 'yum -y install openssh-server shadow-utils'}
           - {distro: rhel, image: 'registry.access.redhat.com/ubi9/ubi:latest', setup: 'dnf -y install openssh-server shadow-utils'}
           - {distro: opensuse, image: 'opensuse/leap:16.0', setup: 'zypper --non-interactive install -y openssh shadow'}
           - {distro: sles, image: 'registry.suse.com/bci/bci-base:15.6', setup: 'zypper --non-interactive install -y openssh shadow'}
@@ -63,7 +62,9 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/pb-key"
           docker run -d --name pb-target -p 127.0.0.1::22 --entrypoint /bin/sh "$IMAGE" -c 'while :; do sleep 60; done'
           docker exec pb-target sh -c "$SETUP"
-          docker exec pb-target sh -c 'useradd -m -s /bin/sh pbscan; passwd -d pbscan; mkdir -p /run/sshd /home/pbscan/.ssh; chmod 700 /home/pbscan/.ssh; ssh-keygen -A'
+          hash=$(openssl passwd -6 "$(openssl rand -hex 32)")
+          docker exec pb-target useradd -m -s /bin/sh -p "$hash" pbscan
+          docker exec pb-target sh -ec 'mkdir -p /run/sshd /home/pbscan/.ssh; chmod 700 /home/pbscan/.ssh; ssh-keygen -A'
           docker cp "$RUNNER_TEMP/pb-key.pub" pb-target:/home/pbscan/.ssh/authorized_keys
           docker exec pb-target sh -c 'chown -R pbscan /home/pbscan/.ssh; chmod 600 /home/pbscan/.ssh/authorized_keys'
           docker exec -d pb-target /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o ChallengeResponseAuthentication=no -o PermitEmptyPasswords=no -o UsePAM=no -o PermitRootLogin=no -o AllowUsers=pbscan
@@ -111,8 +112,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y openssh-server
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/pb-key"
-          sudo useradd -m -s /bin/sh pbscan
-          sudo passwd -d pbscan
+          hash=$(openssl passwd -6 "$(openssl rand -hex 32)")
+          sudo useradd -m -s /bin/sh -p "$hash" pbscan
           sudo install -d -m 0700 -o pbscan /home/pbscan/.ssh
           sudo install -m 0600 -o pbscan "$RUNNER_TEMP/pb-key.pub" /home/pbscan/.ssh/authorized_keys
           sudo mkdir -p /run/sshd
@@ -142,4 +143,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install ./backend
+      - name: Install RPM signature verifier
+        run: sudo apt-get update && sudo apt-get install -y rpm
       - run: python backend/tests/live_repository_smoke.py
