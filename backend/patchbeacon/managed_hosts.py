@@ -2,7 +2,8 @@
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
+from .config import Settings
 from pathlib import Path
 import logging
 import re
@@ -288,8 +289,10 @@ def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector
         results=[]
         if not keys:
             return results
-        with ThreadPoolExecutor(max_workers=min(workers,len(keys)),thread_name_prefix="pb-scan") as pool:
-            futures={pool.submit(scan_one,engine,settings,key,"scheduled",collector):key for key in keys}
+        parallel=min(workers,len(keys))
+        worker_settings=replace(settings,requests_per_second=settings.requests_per_second/parallel) if isinstance(settings,Settings) else settings
+        with ThreadPoolExecutor(max_workers=parallel,thread_name_prefix="pb-scan") as pool:
+            futures={pool.submit(scan_one,engine,worker_settings,key,"scheduled",collector):key for key in keys}
             for future in as_completed(futures):
                 try:
                     result=future.result()
