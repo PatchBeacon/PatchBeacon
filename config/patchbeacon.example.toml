@@ -14,3 +14,5 @@ requests_per_second = 5
 # Independent SSH workers; range 1..8. Batch size limits due hosts per invocation.
 workers = 4
 batch_size = 100
+# Hard deadline for each managed scan; individual hosts may override it.
+host_timeout_seconds = 600
