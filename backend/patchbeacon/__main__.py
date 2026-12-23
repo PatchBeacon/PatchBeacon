@@ -9,6 +9,7 @@ from .database import make_engine
 from .linux_storage import synchronize_linux, save_inventory
 from .linux_assessment import assess_snapshot
 from .osv_sources import OSV_SOURCES
+from .fedora_sources import synchronize_fedora
 from .ssh_inventory import SSHTarget, collect
 
 def main():
@@ -20,6 +21,11 @@ def main():
     osv = commands.add_parser("sync-osv", help="Download and import public OSV archives locally")
     osv.add_argument("--source", choices=sorted(OSV_SOURCES), action="append",
                      help="Select one or more vendor archives; default: all")
+    fedora = commands.add_parser("sync-fedora", help="Import Fedora repository security metadata")
+    fedora.add_argument("--release", required=True)
+    fedora.add_argument("--arch", default="x86_64")
+    fedora.add_argument("--archived", action="store_true")
+    fedora.add_argument("--repo-url")
     scan = commands.add_parser("scan-host", help="Collect a read-only SSH package inventory")
     scan.add_argument("--host", required=True)
     scan.add_argument("--user", required=True)
@@ -30,6 +36,7 @@ def main():
     assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
     assess.add_argument("--snapshot-id", type=int, required=True)
     assess.add_argument("--evidence-file", type=Path, help="Optional verified per-package provenance and candidate evidence (JSON)")
+    assess.add_argument("--upstream-release", help="Explicit Debian release for Kali reference-only cross-check")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -42,13 +49,16 @@ def main():
         if args.command == "sync-osv":
             sources = {key: OSV_SOURCES[key] for key in args.source} if args.source else OSV_SOURCES
             return 1 if synchronize_linux(settings, sources, archive=True) else 0
+        if args.command == "sync-fedora":
+            synchronize_fedora(settings, args.release, args.arch, args.archived, args.repo_url)
+            return 0
         if args.command == "assess-host":
             evidence = json.loads(args.evidence_file.read_text()) if args.evidence_file else {}
             if not isinstance(evidence, dict):
                 raise ValueError("Evidence must be a JSON object")
             engine = make_engine(settings.database_url)
             try:
-                print(json.dumps(assess_snapshot(engine, args.snapshot_id, evidence), indent=2))
+                print(json.dumps(assess_snapshot(engine, args.snapshot_id, evidence, upstream_release=args.upstream_release), indent=2))
             finally:
                 engine.dispose()
             return 0
