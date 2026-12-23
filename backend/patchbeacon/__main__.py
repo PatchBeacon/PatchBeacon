@@ -73,7 +73,8 @@ def main():
         entry.add_argument("--host-key", required=True)
     managed = commands.add_parser("scan-managed", help="Scan due hosts or one explicitly selected host")
     managed.add_argument("--host-key")
-    managed.add_argument("--limit", type=int, default=10)
+    managed.add_argument("--limit", type=int, help="Override configured batch size")
+    managed.add_argument("--workers", type=int, help="Override configured parallel worker count (1–8)")
     hist = commands.add_parser("host-history", help="List scan attempts and historical assessments")
     hist.add_argument("--host-key", required=True)
     hist.add_argument("--limit", type=int, default=50)
@@ -127,7 +128,7 @@ def main():
                     result={"host_key":args.host_key,"enabled":enabled}
                 elif args.command=="scan-managed":
                     try:
-                        result=scan_hosts(engine,settings,host_key=args.host_key,limit=args.limit)
+                        result=scan_hosts(engine,settings,host_key=args.host_key,limit=args.limit,workers=args.workers)
                     except SchedulerBusy:
                         if args.host_key:
                             raise
