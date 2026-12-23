@@ -979,3 +979,34 @@ Object.assign(strings, {
     "Integriertes Distributionsvertrauen"
   ]
 });
+
+Object.assign(strings, {
+  "repo_evidence": [
+    "Repository evidence",
+    "Repository-Nachweis"
+  ],
+  "smtp_port": [
+    "SMTP port",
+    "SMTP-Port"
+  ],
+  "smtp_host": [
+    "SMTP server",
+    "SMTP-Server"
+  ],
+  "client_cert": [
+    "Client certificate (optional)",
+    "Client-Zertifikat (optional)"
+  ],
+  "client_key": [
+    "Client private key (optional)",
+    "Privater Client-Schlüssel (optional)"
+  ],
+  "metadata_age": [
+    "Maximum metadata age (days)",
+    "Maximales Metadatenalter (Tage)"
+  ],
+  "pacman_db": [
+    "Pacman database name (optional)",
+    "Pacman-Datenbankname (optional)"
+  ]
+});
