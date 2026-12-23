@@ -1,6 +1,6 @@
 # Linux-Monitoring (Entwicklungsvorschau)
 
-Zielumfang: Debian, Ubuntu, openSUSE, SLES, RHEL, Fedora, Arch, Manjaro, Kali, Rocky Linux und AlmaLinux. Releases, die seit 2018 aktiv waren, einschließlich abgekündigter Versionen, soweit Daten verfügbar sind. CVEs werden nicht nach Veröffentlichungsjahr gefiltert. Die historische Abdeckung hängt von den Herstellerarchiven ab und ist noch nicht für jedes Release verifiziert.
+Zielumfang: Debian, Ubuntu, openSUSE, SLES, RHEL, Fedora, Arch, Manjaro, Kali, Rocky Linux und AlmaLinux. Release-Reihen, die erstmals ab 2018 veröffentlicht wurden, einschließlich abgekündigter Versionen, soweit Daten verfügbar sind. CVEs werden nicht nach Veröffentlichungsjahr gefiltert. Siehe [Release-Matrix](supported-linux.md). Die historische Abdeckung hängt von den Herstellerarchiven ab und ist noch nicht für jedes Release verifiziert.
 
 ## Quellen
 
