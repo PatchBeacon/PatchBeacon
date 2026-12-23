@@ -10,7 +10,8 @@ from .linux_storage import synchronize_linux, save_inventory
 from .linux_assessment import assess_snapshot
 from .osv_sources import OSV_SOURCES
 from .fedora_sources import synchronize_fedora
-from .ssh_inventory import SSHTarget, collect
+from .ssh_inventory import SSHTarget, collect, run
+from .installed_integrity import audit_inventory
 from .repository_intelligence import load_report
 from .repository_live import collect_live
 from .release_policy import supported_release
@@ -38,6 +39,7 @@ def main():
     live = scan.add_mutually_exclusive_group()
     live.add_argument("--live-policy", type=Path, help="Local approved repository trust policy")
     live.add_argument("--cache-only", action="store_true", help="Disable live repository requests for this scan")
+    scan.add_argument("--verify-installed", type=int, metavar="LIMIT", help="Optional native integrity checks for up to LIMIT installed packages (1–1000)")
     scan.add_argument("--host-key", required=True, help="Stable local identifier for this managed host")
     assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
     assess.add_argument("--snapshot-id", type=int, required=True)
@@ -84,7 +86,12 @@ def main():
                 engine.dispose()
             return 0
         target = SSHTarget(args.host, args.user, args.known_hosts, args.identity_file, args.port)
+        if args.verify_installed is not None and not 1<=args.verify_installed<=1000:
+            raise ValueError("Invalid installed integrity limit")
         inventory = collect(target)
+        if args.verify_installed is not None:
+            inventory.repository_report.installed_integrity = audit_inventory(lambda command: run(target,command),
+                inventory.distro, inventory.packages, args.verify_installed)
         default_policy = Path('/etc/patchbeacon/repository-trust.toml')
         policy = args.live_policy or (default_policy if default_policy.is_file() else None)
         if not args.cache_only:
