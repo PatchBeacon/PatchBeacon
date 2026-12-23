@@ -72,10 +72,15 @@ def distribution_policy(distro,repo,architecture):
         # Oldstable metadata can also be signed by the active next archive key.
         key_urls=[]
         pins=[]
-        for release,keys in DEBIAN_KEYS.items():
-            for name,pin in zip((f"archive-key-{release}.asc",f"archive-key-{release}-security.asc",f"release-{release}.asc"),keys):
-                key_urls.append("https://ftp-master.debian.org/keys/"+name)
-                pins.append(pin)
+        if repo.get("suite","").endswith("-security"):
+            key_urls=["https://ftp-master.debian.org/keys/archive-key-"+distro.release+"-security.asc"]
+            pins=[DEBIAN_KEYS[distro.release][1]]
+        else:
+            for release,keys in DEBIAN_KEYS.items():
+                key_urls.append("https://ftp-master.debian.org/keys/archive-key-"+release+".asc")
+                pins.append(keys[0])
+            key_urls.append("https://ftp-master.debian.org/keys/release-"+distro.release+".asc")
+            pins.append(DEBIAN_KEYS[distro.release][2])
     elif distro.id=="ubuntu" and distro.release in UBUNTU_CODENAMES:
         codename=UBUNTU_CODENAMES[distro.release]
         roots=("archive.ubuntu.com/ubuntu","security.ubuntu.com/ubuntu","ports.ubuntu.com/ubuntu-ports")
