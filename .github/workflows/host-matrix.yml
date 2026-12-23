@@ -7,6 +7,10 @@ on:
       - 'backend/tests/live_repository_smoke.py'
       - 'backend/patchbeacon/repository_live.py'
       - 'backend/patchbeacon/repository_trust.py'
+      - 'backend/patchbeacon/internal_transport.py'
+      - 'backend/patchbeacon/installed_integrity.py'
+      - 'backend/patchbeacon/repository_inventory.py'
+      - 'backend/patchbeacon/ssh_inventory.py'
       - '.github/workflows/host-matrix.yml'
   workflow_dispatch:
 
