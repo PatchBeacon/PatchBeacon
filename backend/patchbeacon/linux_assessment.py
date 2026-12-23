@@ -77,7 +77,8 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             if now - row["checked_at"] > timedelta(hours=24):
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
             findings.append(dict(package_ordinal=ordinal, package=package.name,
-                installed_version=package.version, architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
+                installed_version=package.version, installed_source_version=package.source_version,
+                architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
                 feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
                 rule_id=row["rule_id"], rule=asdict(rule),
                 fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
@@ -101,7 +102,9 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         cves = sorted({item["cve"] for item in findings})
         if cves:
             for ref in conn.execute(text("""
-                SELECT DISTINCT v.cve_id, a.tracking_id, p.name AS provider, l.revision_id
+                SELECT DISTINCT v.cve_id, a.tracking_id, p.name AS provider, l.revision_id,
+                    EXISTS (SELECT 1 FROM revision_remediations m WHERE m.revision_id=v.revision_id
+                         AND m.vulnerability_ordinal=v.ordinal AND m.category='vendor_fix') AS vendor_fix_reported
                 FROM revision_vulnerabilities v
                 JOIN latest_advisory_revisions l ON l.revision_id=v.revision_id
                 JOIN advisories a ON a.id=l.advisory_id
@@ -109,7 +112,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 WHERE v.cve_id = ANY(CAST(:cves AS text[]))
             """), {"cves": cves}).mappings():
                 cve_refs.setdefault(ref["cve_id"], []).append(
-                    {key: ref[key] for key in ("tracking_id", "provider", "revision_id")})
+                    {key: ref[key] for key in ("tracking_id", "provider", "revision_id", "vendor_fix_reported")})
         update_candidates = []
         for row in conn.execute(text("""
             SELECT ordinal,name,version,architecture,source_name,source_version,vendor
@@ -122,7 +125,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     installed_version=package.version,candidates=candidates))
     return dict(snapshot_id=snapshot_id, assessed_at=now.isoformat(), feed_versions=feed_versions,
                 scope_rule_sources=scope_rule_sources,
-                distribution=distro.id, release=distro.release,
+                distribution=distro.id, release=distro.release, family=distro.family, variant=distro.variant,
                 installed_packages=total, packages_with_rules=len(matched),
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
                 repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k not in ("candidates","installed_origins")},
