@@ -22,7 +22,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now patchbeacon-api.service
 ```
 
-The service binds to 127.0.0.1:8765 only. Include [the Apache proxy example](../../deploy/apache/patchbeacon-api.example.conf) inside an existing HTTPS-only VirtualHost with a valid certificate, mod_proxy, mod_proxy_http and mod_headers. Restrict access to your management network. Do not expose Uvicorn directly or publish the API over plaintext HTTP. The loopback listener assumes trusted local OS users. Use the same HTTPS origin for the future frontend; no CORS configuration is enabled. Never log Authorization headers or request bodies. The example is a proxy snippet, not a complete TLS VirtualHost or frontend.
+The service binds to 127.0.0.1:8765 only. Include [the Apache proxy example](../../deploy/apache/patchbeacon-api.example.conf) inside an existing HTTPS-only VirtualHost with a valid certificate, mod_proxy, mod_proxy_http and mod_headers. Restrict access to your management network. Do not expose Uvicorn directly or publish the API over plaintext HTTP. The loopback listener assumes trusted local OS users. Use the same HTTPS origin for the frontend; no CORS configuration is enabled. Never log Authorization headers or request bodies. The example is a proxy snippet, not a complete TLS VirtualHost or frontend.
 
 ## Roles
 
@@ -38,7 +38,7 @@ Roles apply to the entire instance. Per-host/group permissions, SSO, MFA and LDA
 
 ## Authentication
 
-POST /api/v1/auth/login accepts JSON with username and password and returns access_token, token_type, expires_at and role. Send the token on each protected request in Authorization: Bearer TOKEN. Do not put credentials in URLs or store browser tokens in persistent localStorage. The frontend is not yet implemented; keep a future browser token in memory or design an appropriately secured session layer. Tokens are generated with 32 random bytes, expire after eight hours and are stored only as SHA-256 digests. Passwords use Argon2id (64 MiB, 3 iterations, parallelism 2). Login is limited to five unsuccessful attempts per known enabled account in a 15-minute window and 60 attempts per minute across the instance. Successful login clears the account counter. This simple rate limiter can be abused to temporarily deny login; keep the API restricted and add proxy-level protection as appropriate.
+POST /api/v1/auth/login accepts JSON with username and password and returns access_token, token_type, expires_at and role. Send the token on each protected request in Authorization: Bearer TOKEN. Do not put credentials in URLs or store browser tokens in persistent localStorage. The native frontend holds tokens in memory only. See [web interface](web-interface.md). Tokens are generated with 32 random bytes, expire after eight hours and are stored only as SHA-256 digests. Passwords use Argon2id (64 MiB, 3 iterations, parallelism 2). Login is limited to five unsuccessful attempts per known enabled account in a 15-minute window and 60 attempts per minute across the instance. Successful login clears the account counter. This simple rate limiter can be abused to temporarily deny login; keep the API restricted and add proxy-level protection as appropriate.
 
 POST /auth/logout revokes the current token. POST /auth/password accepts old_password and new_password and revokes all sessions on success. Role, enabled status or password changes also revoke all affected sessions. In-flight requests can finish after revocation. The last enabled administrator cannot be disabled or demoted. Administrative user changes, scan requests and host changes are recorded with actor, action, target and time, without credential contents.
 
@@ -53,7 +53,8 @@ All paths below are relative to /api/v1.
 | GET /health | public |
 | POST /auth/login | public |
 | GET /auth/me; POST /auth/logout; POST /auth/password | viewer |
-| GET /overview; GET /hosts | viewer |
+| GET /overview; GET /hosts; GET /findings | viewer |
+| GET /hosts/{host_key}/config | admin |
 | GET /hosts/{host_key}/history | viewer |
 | GET /hosts/{host_key}/cves/{cve} | viewer |
 | GET /assessments/{assessment_id} | viewer |
@@ -90,6 +91,6 @@ Other optional fields: port, cache_only, live_policy, verify_installed, upstream
 
 ## Operational limitations
 
-The API shares the existing service identity/database role and exposes instance-wide read access to authenticated users. Use a protected single-administrator-domain deployment. Separate least-privilege database roles, per-host ACLs, stronger anti-abuse controls, MFA/SSO, native notification policy editing, automatic key enrollment and a complete browser frontend remain future work. This implementation is not an independent security audit. Production TLS certificates and network restrictions must be configured by the administrator. The backend tests exercise PostgreSQL, authorization and local HTTP; they do not certify every Apache/TLS deployment.
+The API shares the existing service identity/database role and exposes instance-wide read access to authenticated users. Use a protected single-administrator-domain deployment. Separate least-privilege database roles, per-host ACLs, stronger anti-abuse controls, MFA/SSO, native notification policy editing, automatic key enrollment remain future work. The native browser frontend is available; see [web interface](web-interface.md). This implementation is not an independent security audit. Production TLS certificates and network restrictions must be configured by the administrator. The backend tests exercise PostgreSQL, authorization and local HTTP; they do not certify every Apache/TLS deployment.
 
 See [managed hosts](managed-hosts.md) and [notifications](notifications.md).
