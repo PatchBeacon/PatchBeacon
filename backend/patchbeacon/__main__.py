@@ -63,6 +63,7 @@ def main():
     add.add_argument("--identity-file", required=True)
     add.add_argument("--known-hosts", required=True)
     add.add_argument("--interval-minutes", type=int, default=30)
+    add.add_argument("--timeout-seconds", type=int, help="Override the hard host scan deadline (30–3600)")
     add.add_argument("--verify-installed", type=int)
     add.add_argument("--upstream-release")
     add.add_argument("--replace", action="store_true", help="Explicitly replace settings for the same logical host")
@@ -139,7 +140,7 @@ def main():
             try:
                 if args.command=="host-add":
                     config=HostConfig(args.host_key,args.host,args.user,args.identity_file,args.known_hosts,
-                        args.port,args.interval_minutes,args.cache_only,args.live_policy,args.verify_installed,args.upstream_release)
+                        args.port,args.interval_minutes,args.cache_only,args.live_policy,args.verify_installed,args.upstream_release,args.timeout_seconds)
                     register_host(engine,config,replace=args.replace)
                     result={"host_key":args.host_key,"registered":True}
                 elif args.command=="host-list":
