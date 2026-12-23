@@ -80,6 +80,23 @@ jobs:
         env:
           DISTRO: ${{ matrix.distro }}
         run: python backend/tests/ssh_lab_smoke.py --distribution "$DISTRO" --port "$PB_PORT" --key "$RUNNER_TEMP/pb-key" --known-hosts "$RUNNER_TEMP/pb-known"
+      - name: Test live third-party package on disposable Debian target
+        if: matrix.distro == 'debian'
+        shell: bash
+        run: |
+          set -eu
+          docker exec pb-target sh -ec '
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg
+            mkdir -p /etc/apt/keyrings
+            curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+            gpg --batch --show-keys --with-colons /etc/apt/keyrings/docker.asc | grep -q "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+            printf "%s\\n" "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list
+            apt-get update
+            old=$(apt-cache madison docker-compose-plugin | awk "NR==2 { print \\$3 }")
+            test -n "$old"
+            apt-get install -y --no-install-recommends "docker-compose-plugin=$old"
+          '
+          python backend/tests/ssh_lab_smoke.py --distribution debian --port "$PB_PORT" --key "$RUNNER_TEMP/pb-key" --known-hosts "$RUNNER_TEMP/pb-known" --verify-docker
       - name: Remove disposable test target
         if: always()
         run: docker rm -f pb-target || true
