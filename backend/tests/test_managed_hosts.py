@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy import text
 from patchbeacon.database import make_engine
 from patchbeacon.managed_hosts import (HostConfig, register_host, set_enabled, list_hosts,
-    scan_hosts, scheduler_lock, SchedulerBusy, claim)
+    scan_hosts, scheduler_lock, SchedulerBusy, claim, scan_status)
 from patchbeacon.assessment_history import history, assessment_details, assess_and_store, cve_history
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.ssh_inventory import Inventory
@@ -27,6 +27,17 @@ class Client:
         return httpx.Response(200,json=self.data,request=httpx.Request("GET",url))
 
 class HostValidationTests(unittest.TestCase):
+    def test_partial_coverage_requires_release_rules_and_approved_live_sources(self):
+        report=dict(distribution="debian",release="12",findings=[],scope_rule_sources=[],
+            feed_versions=[dict(source="debian",recently_checked=True)],
+            repository_observation=dict(mode="cache_only",issues=[],repositories=[]))
+        self.assertEqual(scan_status(report),"PARTIAL")
+        report["scope_rule_sources"]=["debian"]
+        self.assertEqual(scan_status(report),"COMPLETED")
+        report["repository_observation"]=dict(mode="cache_and_live",issues=[],
+            repositories=[dict(enabled=True,live_index_status="NO_APPROVED_POLICY")])
+        self.assertEqual(scan_status(report),"PARTIAL")
+
     def test_invalid_configuration(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/"key"
