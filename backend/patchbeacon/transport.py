@@ -1,6 +1,9 @@
 """Bounded HTTPS transport with public-IP pinning."""
 import ipaddress
 import socket
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 import httpx
 from .discovery import https_url
@@ -16,8 +19,14 @@ def public_addresses(hostname):
         raise ValueError("No public destination found")
     return addresses
 
+class RateLimited(RuntimeError):
+    """The provider requested a pause; resume on a later synchronization."""
+
 class PublicClient:
-    def __init__(self, timeout: float = 60):
+    def __init__(self, timeout: float = 60, requests_per_second: float = 5):
+        self.interval = 1.0 / requests_per_second
+        self.last_request = {}
+        self.cooldown = {}
         # Do not reuse a TLS connection for different names sharing an IP address.
         self.client = httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
                                    limits=httpx.Limits(max_keepalive_connections=0),
@@ -28,6 +37,26 @@ class PublicClient:
 
     def __exit__(self, *exc):
         self.client.close()
+
+    def pace(self, host):
+        now = time.monotonic()
+        if self.cooldown.get(host, 0) > now:
+            raise RateLimited("Provider is temporarily rate limited")
+        delay = self.interval - (now - self.last_request.get(host, -self.interval))
+        if delay > 0:
+            time.sleep(delay)
+        self.last_request[host] = time.monotonic()
+
+    def defer(self, host, value):
+        try:
+            delay = float(value)
+        except (TypeError, ValueError):
+            try:
+                delay = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                delay = 60
+        self.cooldown[host] = time.monotonic() + min(86400, max(60, delay))
+        raise RateLimited("Provider returned HTTP 429")
 
     def get(self, url: str, *, headers=None, max_bytes=128 * 1024 * 1024):
         for _ in range(6):
@@ -42,6 +71,7 @@ class PublicClient:
             last_error = None
             for address in public_addresses(hostname):
                 try:
+                    self.pace(hostname)
                     self.client.cookies.clear()
                     pinned = target.copy_with(host=address)
                     with self.client.stream("GET", pinned, headers=request_headers,
@@ -49,6 +79,8 @@ class PublicClient:
                         if response.status_code in (301, 302, 303, 307, 308):
                             redirect = urljoin(url, response.headers["location"])
                             break
+                        if response.status_code == 429:
+                            self.defer(hostname, response.headers.get("retry-after"))
                         if response.status_code != 304:
                             response.raise_for_status()
                         body = bytearray()
