@@ -2,7 +2,7 @@
 
 [English](../en/installation.md)
 
-PatchBeacon befindet sich in einer frühen Entwicklungsphase und ist noch nicht produktionsreif. Voraussetzungen sind Python ab 3.11, PostgreSQL 18, GnuPG, Git, CA-Zertifikate und eine Linux-Distribution mit systemd. Installiere diese Komponenten über die Paketverwaltung der Distribution oder das offizielle PostgreSQL-Repository. Apache ist für das spätere Frontend vorgesehen.
+PatchBeacon befindet sich in einer frühen Entwicklungsphase und ist noch nicht produktionsreif. Voraussetzungen sind Python ab 3.11, PostgreSQL 18, GnuPG, Git mit Unterstützung für SHA-256-Repositorys, CA-Zertifikate und eine Linux-Distribution mit systemd. Installiere diese Komponenten über die Paketverwaltung der Distribution oder das offizielle PostgreSQL-Repository. Apache ist für das spätere Frontend vorgesehen.
 
 ## 1. Datenbank vorbereiten
 
@@ -38,7 +38,7 @@ Setze database.url in /etc/patchbeacon/config.toml auf eine gültige psycopg-Ver
 postgresql+psycopg://patchbeacon:ENCODED_PASSWORD@db.example.org:5432/patchbeacon?sslmode=verify-full
 ```
 
-Sonderzeichen im Passwort müssen URL-kodiert werden. Verwende zur Umgebung passende TLS-Einstellungen. Alternativ kann PATCHBEACON_DATABASE_URL über die optionale systemd-Umgebungsdatei gesetzt werden; die TOML-Datei muss trotzdem existieren. Zugangsdaten niemals ins Repository übernehmen. Beschränke den Dateizugriff auf root und den Dienstbenutzer.
+Sonderzeichen im Passwort müssen URL-kodiert werden. Verwende zur Umgebung passende TLS-Einstellungen. Alternativ kann PATCHBEACON_DATABASE_URL über die optionale systemd-Umgebungsdatei gesetzt werden; die TOML-Datei muss trotzdem existieren. Die systemd-Umgebungsdatei wird bei manuellen CLI- und Alembic-Befehlen nicht geladen. Verwende für die manuelle Einrichtung die geschützte TOML-Datenbank-URL oder setze die Umgebungsvariable separat. Zugangsdaten niemals ins Repository übernehmen. Beschränke den Dateizugriff auf root und den Dienstbenutzer.
 
 ## 3. Schema initialisieren und manuell testen
 
@@ -48,7 +48,7 @@ sudo -u patchbeacon /opt/patchbeacon/.venv/bin/alembic upgrade head
 sudo -u patchbeacon /opt/patchbeacon/.venv/bin/python -m patchbeacon sync
 ```
 
-Der Erstimport kann länger als 30 Minuten dauern. Weitere Läufe verwenden Änderungsmarker und HTTP-Cache-Validatoren. Jede erfasste und akzeptierte Revision bleibt erhalten. Historische Revisionen, die nicht mehr vom Anbieter veröffentlicht werden, können nicht rekonstruiert werden.
+Der Erstimport kann länger als 30 Minuten dauern. Weitere Läufe verwenden Änderungsmarker und HTTP-Cache-Validatoren. Standardmäßig sind höchstens fünf Anfragen pro Sekunde und öffentlichem Hostnamen vorgesehen; bei Bedarf kann csaf.requests_per_second in TOML angepasst werden. Bei HTTP 429 wird der Anbieter während der Sperrfrist des aktuellen Laufs zurückgestellt. Jede erfasste und akzeptierte Revision bleibt erhalten. Historische Revisionen, die nicht mehr vom Anbieter veröffentlicht werden, können nicht rekonstruiert werden.
 
 ## 4. Dienst aktivieren
 
@@ -65,7 +65,7 @@ Der Timer läuft jeweils zur Minute 00 und 30 mit einer kurzen zufälligen Verz�
 
 ## Sicherheit und aktuelle Einschränkungen
 
-Unterstützt werden öffentliche WHITE/CLEAR-Feeds sowie nicht gekennzeichnete öffentliche Verzeichnisse. Als nicht öffentlich gekennzeichnete Dokumente werden abgelehnt. Der Importer validiert offizielle JSON-Schemas sowie bei vertrauenswürdigen Providern SHA-256 und OpenPGP. Derzeit werden Schlüssel anhand der HTTPS-Metadaten akzeptiert, nicht anhand unabhängig hinterlegter Fingerabdrücke. Anbieter können unterschiedliche Lizenzbedingungen haben. Noch nicht alle semantischen CSAF-Konformitätstests und Archivformate werden unterstützt. Beschränke nach Möglichkeit ausgehende Netzwerkverbindungen und überprüfe die Vertrauenswürdigkeit der Provider vor dem produktiven Einsatz.
+Unterstützt werden öffentliche WHITE/CLEAR-Feeds sowie nicht gekennzeichnete öffentliche Verzeichnisse. Als nicht öffentlich gekennzeichnete Dokumente werden abgelehnt. Der Importer validiert offizielle JSON-Schemas sowie bei vertrauenswürdigen Providern unterstützte sichere Prüfsummen und OpenPGP. Derzeit werden Schlüssel anhand der HTTPS-Metadaten akzeptiert, nicht anhand unabhängig hinterlegter Fingerabdrücke. Anbieter können unterschiedliche Lizenzbedingungen haben. Noch nicht alle semantischen CSAF-Konformitätstests und Archivformate werden unterstützt. Beschränke nach Möglichkeit ausgehende Netzwerkverbindungen und überprüfe die Vertrauenswürdigkeit der Provider vor dem produktiven Einsatz.
 
 Unit-Tests im Verzeichnis backend mit der virtuellen Umgebung ausführen:
 
