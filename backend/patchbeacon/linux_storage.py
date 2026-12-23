@@ -11,11 +11,13 @@ from .linux_sources import SOURCES
 from .transport import PublicClient
 from .validation import strict_json
 from .package_matching import Rule
+from .release_policy import supported_release, require_supported
 
 LOG = logging.getLogger(__name__)
 LOCK_ID = 0x50415443484C4E58
 
 def save_inventory(engine, host_key, inventory):
+    require_supported(inventory.distro)
     with engine.begin() as conn:
         distro = inventory.distro
         rid = conn.execute(text("""
@@ -66,7 +68,8 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
             count = 0
         else:
             data = response.content if archive else strict_json(response.content)
-            rows = iter(parser(data))
+            rows = (item for item in parser(data) if supported_release(item.rule.distribution,
+                item.rule.release, variant=item.rule.variant or ""))
             first = next(rows, None)
             if first is None:
                 raise ValueError("Vendor feed contains no usable rules")
