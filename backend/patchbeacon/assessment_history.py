@@ -1,0 +1,95 @@
+"""Append-only observations; missing findings never imply remediation."""
+from collections import Counter
+from datetime import datetime
+import re
+from sqlalchemy import text, bindparam
+from sqlalchemy.dialects.postgresql import JSONB
+from .linux_assessment import assess_snapshot
+
+STATUSES = ("VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN")
+
+def persist_assessment(conn, report, *, scan_run_id=None):
+    snapshot_id=report["snapshot_id"]
+    host_key=conn.execute(text("SELECT host_key FROM linux_inventory_snapshots WHERE id=:id"),
+                          {"id":snapshot_id}).scalar_one()
+    if scan_run_id is not None:
+        run=conn.execute(text("""
+            SELECT host_key,snapshot_id,status FROM host_scan_runs WHERE id=:id FOR UPDATE
+        """),{"id":scan_run_id}).mappings().one()
+        if run["host_key"]!=host_key or run["snapshot_id"]!=snapshot_id or run["status"]!="RUNNING":
+            raise ValueError("Assessment does not match active scan")
+    findings=report["findings"]
+    counts=Counter(str(f["status"]) for f in findings)
+    if set(counts)-set(STATUSES):
+        raise ValueError("Unknown assessment status")
+    counts={status:counts[status] for status in STATUSES}
+    summary={k:v for k,v in report.items() if k!="findings"}
+    # Immutable copy of the exact assessment, including feed identifiers,
+    # rule content, repository observations and CSAF revision references.
+    aid=conn.execute(text("""
+        INSERT INTO host_assessments(host_key,snapshot_id,scan_run_id,assessed_at,summary,status_counts,finding_count)
+        VALUES (:host,:snapshot,:run,:at,:summary,:counts,:count) RETURNING id
+    """).bindparams(bindparam("summary",type_=JSONB),bindparam("counts",type_=JSONB)),
+        dict(host=host_key,snapshot=snapshot_id,run=scan_run_id,at=datetime.fromisoformat(report["assessed_at"]),
+             summary=summary,counts=counts,count=len(findings))).scalar_one()
+    query=text("""
+        INSERT INTO host_assessment_findings(assessment_id,ordinal,package_ordinal,package,architecture,cve,status,vendor_source,details)
+        VALUES (:id,:ordinal,:pkg_ordinal,:package,:arch,:cve,:status,:source,:details)
+    """).bindparams(bindparam("details",type_=JSONB))
+    for offset in range(0,len(findings),500):
+        conn.execute(query,[dict(id=aid,ordinal=i,pkg_ordinal=f["package_ordinal"],package=f["package"],
+            arch=f["architecture"],cve=f["cve"],status=str(f["status"]),source=f["vendor_source"],details=f)
+            for i,f in enumerate(findings[offset:offset+500],offset)])
+    return aid
+
+def assess_and_store(engine,snapshot_id,evidence=None,*,upstream_release=None):
+    report=assess_snapshot(engine,snapshot_id,evidence,upstream_release=upstream_release)
+    with engine.begin() as conn:
+        aid=persist_assessment(conn,report)
+    return dict(report,assessment_id=aid)
+
+def page(limit,offset):
+    if type(limit) is not int or type(offset) is not int or not 1<=limit<=500 or offset<0:
+        raise ValueError("Invalid history page")
+
+def history(engine,host_key,*,limit=50,offset=0):
+    page(limit,offset)
+    params=dict(host=host_key,limit=limit,offset=offset)
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        exists=conn.execute(text("""
+            SELECT EXISTS(SELECT 1 FROM managed_hosts WHERE host_key=:host)
+                OR EXISTS(SELECT 1 FROM linux_inventory_snapshots WHERE host_key=:host)
+        """),params).scalar_one()
+        if not exists:
+            raise ValueError("Unknown host")
+        scans=[dict(r) for r in conn.execute(text("""
+            SELECT id,started_at,finished_at,trigger,status,stage,error_code,snapshot_id
+            FROM host_scan_runs WHERE host_key=:host ORDER BY id DESC LIMIT :limit OFFSET :offset
+        """),params).mappings()]
+        assessments=[dict(r) for r in conn.execute(text("""
+            SELECT id,snapshot_id,scan_run_id,assessed_at,status_counts,finding_count,
+                   summary->>'distribution' AS distribution,summary->>'release' AS release,
+                   summary->>'installed_packages' AS installed_packages,
+                   summary->>'packages_without_rules' AS packages_without_rules
+            FROM host_assessments WHERE host_key=:host ORDER BY id DESC LIMIT :limit OFFSET :offset
+        """),params).mappings()]
+    return dict(host_key=host_key,scan_runs=scans,assessments=assessments,limit=limit,offset=offset,
+                warning="Missing or UNKNOWN findings do not establish remediation. Counts are rule observations, not unique CVEs.")
+
+def assessment_details(engine,assessment_id,*,cve=None,status=None,limit=100,offset=0):
+    page(limit,offset)
+    if cve is not None and not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}",cve):
+        raise ValueError("Invalid CVE")
+    if status is not None and status not in STATUSES:
+        raise ValueError("Invalid status")
+    params=dict(id=assessment_id,limit=limit,offset=offset,cve=cve,status=status)
+    where="assessment_id=:id AND (CAST(:cve AS text) IS NULL OR cve=:cve) AND (CAST(:status AS text) IS NULL OR status=:status)"
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        result=dict(conn.execute(text("""
+            SELECT id,host_key,snapshot_id,scan_run_id,assessed_at,summary,status_counts,finding_count
+            FROM host_assessments WHERE id=:id
+        """),params).mappings().one())
+        result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE "+where),params).scalar_one()
+        result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
+            " ORDER BY ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
+    return dict(result,limit=limit,offset=offset)
