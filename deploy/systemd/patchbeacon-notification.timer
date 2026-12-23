@@ -1,0 +1,11 @@
+[Unit]
+Description=Deliver pending PatchBeacon notifications every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:15
+Persistent=true
+AccuracySec=5s
+Unit=patchbeacon-notification.service
+
+[Install]
+WantedBy=timers.target
