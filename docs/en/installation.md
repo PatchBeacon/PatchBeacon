@@ -2,7 +2,7 @@
 
 [Deutsch](../de/installation.md)
 
-PatchBeacon is currently an early development preview, not production-ready. It requires Python 3.11+, PostgreSQL 18, GnuPG, Git, CA certificates and a systemd-based Linux distribution. Use the distribution's package manager or the official PostgreSQL repository to install these prerequisites. Apache is reserved for the future frontend.
+PatchBeacon is currently an early development preview, not production-ready. It requires Python 3.11+, PostgreSQL 18, GnuPG, Git with SHA-256 repository support, CA certificates and a systemd-based Linux distribution. Use the distribution's package manager or the official PostgreSQL repository to install these prerequisites. Apache is reserved for the future frontend.
 
 ## 1. Prepare the database
 
@@ -38,7 +38,7 @@ Edit /etc/patchbeacon/config.toml and set database.url to a valid psycopg URL, f
 postgresql+psycopg://patchbeacon:ENCODED_PASSWORD@db.example.org:5432/patchbeacon?sslmode=verify-full
 ```
 
-Percent-encode special characters in the password. Use appropriate TLS settings for the environment. Alternatively provide PATCHBEACON_DATABASE_URL via the optional systemd environment file; the example TOML file must still exist. Never commit credentials. Restrict configuration access to root and the service account.
+Percent-encode special characters in the password. Use appropriate TLS settings for the environment. Alternatively provide PATCHBEACON_DATABASE_URL via the optional systemd environment file; the example TOML file must still exist. The systemd environment file is not loaded by manual CLI or Alembic commands; use the protected TOML database URL for manual setup, or supply the environment variable separately. Never commit credentials. Restrict configuration access to root and the service account.
 
 ## 3. Initialize the schema and test manually
 
@@ -48,7 +48,7 @@ sudo -u patchbeacon /opt/patchbeacon/.venv/bin/alembic upgrade head
 sudo -u patchbeacon /opt/patchbeacon/.venv/bin/python -m patchbeacon sync
 ```
 
-The first import may take longer than 30 minutes. Subsequent runs reuse remote update markers and HTTP validators. All observed, accepted revisions are retained. Historical revisions no longer exposed by providers cannot be reconstructed.
+The first import may take longer than 30 minutes. Subsequent runs reuse remote update markers and HTTP validators. The default request rate is limited to five per second per public hostname; adjust csaf.requests_per_second in TOML if necessary. A provider returning HTTP 429 is deferred for the remainder of the current run or its cooldown period. All observed, accepted revisions are retained. Historical revisions no longer exposed by providers cannot be reconstructed.
 
 ## 4. Enable the service
 
@@ -65,7 +65,7 @@ The timer runs at minutes 00 and 30 with a short randomized delay. Active runs n
 
 ## Security and current limitations
 
-Only public WHITE/CLEAR feeds and unlabelled public directories are supported. Non-public labelled documents are rejected. The importer validates official JSON schemas and checks SHA-256 and OpenPGP for trusted providers; key trust currently derives from HTTPS metadata, not independently pinned fingerprints. Providers may have different licensing terms. The importer does not yet implement all CSAF semantic conformance tests or all archive formats. Restrict network egress where possible; use a dedicated service identity and review provider trust before production use.
+Only public WHITE/CLEAR feeds and unlabelled public directories are supported. Non-public labelled documents are rejected. The importer validates official JSON schemas and checks supported secure hashes and OpenPGP for trusted providers; key trust currently derives from HTTPS metadata, not independently pinned fingerprints. Providers may have different licensing terms. The importer does not yet implement all CSAF semantic conformance tests or all archive formats. Restrict network egress where possible; use a dedicated service identity and review provider trust before production use.
 
 Run unit tests from backend with the virtual environment Python:
 
