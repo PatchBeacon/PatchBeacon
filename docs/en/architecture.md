@@ -50,10 +50,14 @@ JOIN revision_products p ON p.revision_id = s.revision_id
 WHERE s.status = 'known_affected';
 ```
 
-A vendor_fix remediation is a publisher's statement, not proof that a package is available in a particular Linux repository or installed on a host. Package manager version comparison and host/repository correlation remain separate future components. Non-CVSS metrics remain in the original document.
+A vendor_fix remediation is a publisher's statement, not proof that a package is available in a particular Linux repository or installed on a host. Package manager version comparison and host/repository correlation are implemented as separate components. Non-CVSS metrics remain in the original document.
 
 ## Repository Intelligence
 
 Host snapshots now have repository scans, configured sources and cached candidates. Migrations 0007/0008 preserve observations independently of CSAF and vendor feed history. The repository intelligence projection compares package-manager-specific candidate versions against CVE fix boundaries, but does not infer a third-party package's applicability or a live update from a cache match. See [Linux monitoring](linux-monitoring.md).
 
 Live repository verification adds independently pinned signing keys, signed index verification and package download integrity/identity evidence to the same snapshot. See [repository trust](repository-trust.md).
+
+## Managed host scheduling and assessment history
+
+Migration 0010 introduces a stable host registry, scan lifecycle and append-only assessment observations. A session advisory lock coordinates manual managed scans and the systemd due-host scheduler. A repeatable-read assessment captures exact feed revisions and rule content; completed scan records and findings are persisted in a single transaction. Interrupted workers are detected on subsequent scheduler runs. See [managed hosts](managed-hosts.md).
