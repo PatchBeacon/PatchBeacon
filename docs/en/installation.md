@@ -74,3 +74,7 @@ Run unit tests from backend with the virtual environment Python:
 ```
 
 The persistence integration test requires PATCHBEACON_TEST_DATABASE_URL pointing to a disposable migrated PostgreSQL database, never production.
+
+## Upgrade an existing backend
+
+Stop the timer and let an active synchronization finish before updating. Back up PostgreSQL and the protected configuration. Pull the new code, reinstall the backend in the virtual environment and run alembic upgrade head as the service user with the configured database URL. Migrations 0004/0005 backfill normalized data from existing revisions and may take time on large databases. They require a live database. Re-enable the timer only after migration succeeds. Do not start an old collector against a newly migrated schema or a new collector before migration completes.
