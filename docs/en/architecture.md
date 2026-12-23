@@ -60,4 +60,8 @@ Live repository verification adds independently pinned signing keys, signed inde
 
 ## Managed host scheduling and assessment history
 
-Migration 0010 introduces a stable host registry, scan lifecycle and append-only assessment observations. A session advisory lock coordinates manual managed scans and the systemd due-host scheduler. A repeatable-read assessment captures exact feed revisions and rule content; completed scan records and findings are persisted in a single transaction. Interrupted workers are detected on subsequent scheduler runs. See [managed hosts](managed-hosts.md).
+Migration 0010 introduces a stable host registry, scan lifecycle and append-only assessment observations. A batch session advisory lock coordinates the systemd due-host scheduler; a bounded worker pool and independent host locks coordinate concurrent managed scans and configuration changes. A repeatable-read assessment captures exact feed revisions and rule content; completed scan records and findings are persisted in a single transaction. Interrupted workers are detected on subsequent scheduler runs. See [managed hosts](managed-hosts.md).
+
+## Notification engine
+
+Migration 0011 adds a deduplicated event ledger, channel enrollment and a durable delivery queue. Managed scan completion and event inserts share a transaction; a separate systemd dispatcher sends opt-in TLS SMTP or signed HTTPS webhook notifications with bounded retries. See [notifications](notifications.md).
