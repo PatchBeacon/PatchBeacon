@@ -1,0 +1,19 @@
+# PatchBeacon
+
+[English](README.md)
+
+[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./LICENSE)
+
+Zentrale Plattform zur Überwachung von Schwachstellen und Sicherheitsupdates in Linux-Infrastrukturen.
+
+## Backend-Entwicklungsvorschau
+
+Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, PostgreSQL 18, konfigurierbaren BSI-Datenquellen, vollständiger erfasster Revisionshistorie und einem systemd-Timer mit 30 Minuten Intervall. PatchBeacon ist noch nicht produktionsreif.
+
+- [Installation und Konfiguration](docs/de/installation.md)
+- [Backend-Architektur](docs/de/architecture.md)
+- [Englische Dokumentation](docs/en/installation.md)
+
+## Lizenz
+
+PatchBeacon steht unter der Source-Available Community License (SACL) v1.0. Private und kommerzielle interne Nutzung sowie interne Änderungen sind kostenlos gestattet. Unveränderte Versionen dürfen kostenlos weitergegeben werden. Die Weitergabe veränderter Versionen ist nicht gestattet. Für verbindliche Bedingungen gilt die englische [LICENSE](LICENSE).
