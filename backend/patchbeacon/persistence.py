@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from .database import Provider, Advisory, AdvisoryRevision, RevisionVulnerability
+from .normalization_v1 import project
 
 def store_document(session: Session, metadata_url: str, provider_name: str,
                    source_url: str, payload: bytes, evidence: dict | None = None) -> bool:
@@ -42,4 +43,6 @@ def store_document(session: Session, metadata_url: str, provider_name: str,
             revision_id=revision_id, ordinal=ordinal,
             cve_id=vulnerability.get("cve"), details=vulnerability,
         ))
+    session.flush()
+    project(session, revision_id, document)
     return True
