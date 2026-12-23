@@ -88,6 +88,15 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                             FROM linux_feed_state s JOIN linux_feed_snapshots f ON f.id=s.snapshot_id
                             ORDER BY s.source
                          """)).mappings()]
+        scope_rule_sources = conn.execute(text("""
+            SELECT DISTINCT r.source FROM linux_package_rules r
+            JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+            WHERE r.distribution=:distribution
+              AND (r.release=:release OR (r.rule->>'release_scope'='major'
+                    AND r.release=split_part(:release,'.',1)))
+              AND (r.rule->>'variant' IS NULL OR r.rule->>'variant'=:variant)
+            ORDER BY r.source
+        """),dict(distribution=distro.id,release=distro.release,variant=distro.variant)).scalars().all()
         cve_refs = {}
         cves = sorted({item["cve"] for item in findings})
         if cves:
@@ -112,6 +121,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 update_candidates.append(dict(package_ordinal=row["ordinal"],package=package.name,
                     installed_version=package.version,candidates=candidates))
     return dict(snapshot_id=snapshot_id, assessed_at=now.isoformat(), feed_versions=feed_versions,
+                scope_rule_sources=scope_rule_sources,
                 distribution=distro.id, release=distro.release,
                 installed_packages=total, packages_with_rules=len(matched),
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
