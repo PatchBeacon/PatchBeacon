@@ -144,7 +144,11 @@ class RepositoryIntelligence:
             except (ValueError,TypeError,RuntimeError):
                 continue
         if found:
-            return dict(status="FIX_VERSION_IN_CACHE",reason="version_matches_only",
+            verified = [r for r in found if r.get("observation")=="live" and r.get("artifact_status")=="VERIFIED"
+                        and r.get("configured_enabled")]
+            live = [r for r in found if r.get("observation")=="live"]
+            status = ("VERIFIED_PACKAGE_AVAILABLE" if verified else "FIX_VERSION_IN_LIVE_INDEX" if live else "FIX_VERSION_IN_CACHE")
+            return dict(status=status,reason="version_matches_only",
                         matching_candidates=found)
         if comparable and not self.report["issues"]:
             return dict(result,status="NO_MATCH_IN_CACHE",reason="no_observed_candidate_meets_fix")
