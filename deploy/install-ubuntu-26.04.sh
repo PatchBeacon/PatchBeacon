@@ -8,7 +8,7 @@ APP=/opt/patchbeacon
 CONF=/etc/patchbeacon
 WEB=/var/www/patchbeacon
 REPO=https://github.com/PatchBeacon/PatchBeacon.git
-SITE=/etc/apache2/sites-available/patchbeacon.conf
+SITE=$CONF/apache.conf
 MARKER=$CONF/.ubuntu-installer
 PORT=8443
 SERVER=localhost
@@ -170,7 +170,7 @@ chmod 0755 "$APP"
 if [[ ! -x $APP/.venv/bin/python ]]; then python3 -m venv "$APP/.venv"; fi
 [[ ! -e $CONF/database.env ]] || die "Custom database.env detected; use manual installation."
 for unit in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer \
-            patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
+            patchbeacon-web.service patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
     if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
 done
 "$APP/.venv/bin/python" -m pip --disable-pip-version-check install "$APP/backend"
@@ -226,7 +226,7 @@ if (("${#CIDRS[@]}")) && [[ $pending == yes ]]; then
 fi
 log "Installing systemd services"
 for unit in patchbeacon-sync.service patchbeacon-sync.timer patchbeacon-linux-sync.service patchbeacon-linux-sync.timer \
-            patchbeacon-host-scan.service patchbeacon-host-scan.timer patchbeacon-notification.service patchbeacon-notification.timer patchbeacon-api.service; do
+            patchbeacon-host-scan.service patchbeacon-host-scan.timer patchbeacon-notification.service patchbeacon-notification.timer patchbeacon-api.service patchbeacon-web.service; do
     install -m 0644 "$APP/deploy/systemd/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
@@ -267,45 +267,76 @@ else
 fi
 [[ $(openssl x509 -in "$CERT" -pubkey -noout | sha256sum) == $(openssl pkey -in "$KEY" -pubout | sha256sum) ]] ||
     die "TLS key does not match certificate."
-a2enmod ssl proxy proxy_http headers mime dir >/dev/null
-if [[ ! -f $SITE ]] && ss -H -ltn "sport = :$PORT" | grep -q .; then die "HTTPS port in use; choose --port."; fi
+# A dedicated Apache instance never includes global ports.conf, sites-enabled
+# or unrelated enabled modules. In particular it never claims ports 80/443
+# merely because SSL is enabled.
+if ss -H -ltn "sport = :$PORT" | grep -q .; then die "HTTPS port in use; choose --port."; fi
 if [[ -f $SITE ]]; then
-    grep -qx '# Managed by PatchBeacon Ubuntu installer' "$SITE" || die "Refusing to overwrite unmanaged Apache site."
+    grep -qx '# Managed by PatchBeacon Ubuntu installer' "$SITE" || die "Refusing to overwrite unmanaged Apache configuration."
 fi
-# Bind all IPv4 interfaces only when an explicit management ACL is permitted.
 bind=127.0.0.1
 if (("${#CIDRS[@]}")); then bind=0.0.0.0; fi
-tmp=$(mktemp /etc/apache2/sites-available/.patchbeacon.XXXXXXXX)
+tmp=$(mktemp "$CONF/.apache.XXXXXXXX")
 {
-    printf '# Managed by PatchBeacon Ubuntu installer\nListen %s:%s https\n<VirtualHost %s:%s>\n' "$bind" "$PORT" "$bind" "$PORT"
+    printf '# Managed by PatchBeacon Ubuntu installer\n'
+    cat <<'APACHE'
+ServerRoot "/etc/apache2"
+DefaultRuntimeDir "/run/patchbeacon-web"
+PidFile "/run/patchbeacon-web/apache.pid"
+ServerName localhost
+User www-data
+Group www-data
+ErrorLog /dev/stderr
+LogLevel warn
+ServerTokens Prod
+ServerSignature Off
+LoadModule mpm_event_module /usr/lib/apache2/modules/mod_mpm_event.so
+LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
+LoadModule authz_host_module /usr/lib/apache2/modules/mod_authz_host.so
+LoadModule dir_module /usr/lib/apache2/modules/mod_dir.so
+LoadModule mime_module /usr/lib/apache2/modules/mod_mime.so
+LoadModule headers_module /usr/lib/apache2/modules/mod_headers.so
+LoadModule proxy_module /usr/lib/apache2/modules/mod_proxy.so
+LoadModule proxy_http_module /usr/lib/apache2/modules/mod_proxy_http.so
+LoadModule ssl_module /usr/lib/apache2/modules/mod_ssl.so
+TypesConfig /etc/mime.types
+SSLSessionCache none
+SSLProtocol -all +TLSv1.2 +TLSv1.3
+<Directory />
+    AllowOverride None
+    Require all denied
+</Directory>
+APACHE
+    printf 'Listen %s:%s https\n<VirtualHost %s:%s>\n' "$bind" "$PORT" "$bind" "$PORT"
     printf 'ServerName %s\nSSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$SERVER" "$CERT" "$KEY"
     cat "$APP/deploy/apache/patchbeacon-web.example.conf"
     printf '\n<Location "/">\n    <RequireAny>\n        Require local\n'
     for cidr in "${CIDRS[@]}"; do printf '        Require ip %s\n' "$cidr"; done
     printf '    </RequireAny>\n</Location>\n</VirtualHost>\n'
 } >"$tmp"
-chmod 0644 "$tmp"
+chown root:root "$tmp"; chmod 0600 "$tmp"
 old=$(mktemp /run/patchbeacon-apache.XXXXXXXX)
 had_site=0
 if [[ -f $SITE ]]; then cp "$SITE" "$old"; had_site=1; fi
 mv -T "$tmp" "$SITE"
-a2ensite patchbeacon.conf >/dev/null
 restore_site(){
-    if ((had_site)); then cp "$old" "$SITE"; else a2dissite patchbeacon.conf >/dev/null; rm -f "$SITE"; fi
+    if ((had_site)); then install -m 0600 "$old" "$SITE"; else rm -f "$SITE"; fi
     rm -f "$old"
 }
-if ! apache2ctl configtest; then restore_site; die "Apache configuration invalid; previous site restored."; fi
-if ((had_site)) && ! cmp -s "$old" "$SITE"; then
-    # Apache cannot reliably switch overlapping Listen sockets on graceful reload.
-    if ! systemctl restart apache2; then restore_site; systemctl restart apache2 || true; die "Apache listener change failed; previous site restored."; fi
-else
-    if ! systemctl reload-or-restart apache2; then restore_site; die "Apache could not apply listener; inspect port conflicts."; fi
+install -d -m 0755 /run/patchbeacon-web
+if ! /usr/sbin/apache2 -f "$SITE" -t; then restore_site; die "Apache configuration invalid; previous config restored."; fi
+if ! systemctl enable --now patchbeacon-web.service; then
+    restore_site
+    die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
 fi
 rm -f "$old"
-systemctl enable apache2 >/dev/null
 # Verify TLS; never disable certificate checks.
 curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:127.0.0.1" -fsS --max-time 10)
 if [[ $CERT == "$CONF/tls/server.crt" ]]; then curl_args+=(--cacert "$CERT"); fi
+for i in {1..20}; do
+    if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
+    sleep 1
+done
 curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null
 page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/")
 [[ $page == *PatchBeacon* ]] || die "Web frontend did not return expected page."
@@ -327,5 +358,5 @@ if (("${#CIDRS[@]}"==0)); then
 fi
 printf '  TLS certificate: %s\n  Verify its fingerprint before trusting a self-signed certificate.\n' "$CERT"
 openssl x509 -in "$CERT" -noout -fingerprint -sha256
-printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-api\n'
+printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-api -u patchbeacon-web\n'
 printf '  Register SSH targets and configure repository keys/notification channels separately.\n'
