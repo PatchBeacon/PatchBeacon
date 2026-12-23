@@ -1,5 +1,5 @@
 """Opt-in live smoke test; imports exactly one public BSI advisory."""
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from patchbeacon.config import load_settings
 from patchbeacon.database import make_engine, AdvisoryRevision
@@ -9,6 +9,8 @@ from patchbeacon.integrity import ProviderIntegrity
 from patchbeacon.sync import import_document
 from patchbeacon.transport import PublicClient
 from patchbeacon.validation import DocumentValidator
+from patchbeacon.normalization_v1 import products, statuses, scores, remediations
+from patchbeacon.product_identifiers import identifiers
 
 def main():
     settings = load_settings()
@@ -33,6 +35,24 @@ def main():
             with Session(engine) as session:
                 revision = session.scalars(select(AdvisoryRevision)).one()
                 assert revision.checksum_algorithm and revision.signing_fingerprint and revision.primary_fingerprint
+                raw = revision.raw_document
+                vulnerabilities = raw.get("vulnerabilities", [])
+                expected = {
+                    statuses: sum(len(set(ids)) for v in vulnerabilities for ids in v.get("product_status", {}).values()),
+                    remediations: sum(len(v.get("remediations", [])) for v in vulnerabilities),
+                    scores: sum(sum(k in m for k in ("cvss_v2", "cvss_v3", "cvss_v4"))
+                                for v in vulnerabilities for m in v.get("scores", []))
+                            + sum(sum(k in m["content"] for k in ("cvss_v2", "cvss_v3", "cvss_v4"))
+                                  for v in vulnerabilities for m in v.get("metrics", [])),
+                }
+                for table in (products, identifiers, statuses, scores, remediations):
+                    count = session.execute(select(func.count()).select_from(table)
+                                            .where(table.c.revision_id == revision.id)).scalar_one()
+                    if table in expected:
+                        assert count == expected[table], (table.name, count, expected[table])
+                    if table is products:
+                        assert count > 0
+                    print(f"{table.name}: {count}", flush=True)
                 print(f"Stored and verified CSAF revision {revision.version}", flush=True)
     finally:
         engine.dispose()
