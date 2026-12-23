@@ -81,7 +81,16 @@ class TrustTests(unittest.TestCase):
     def fixture(self,age=0):
         base="https://packages.example/"
         now=datetime.now(timezone.utc)
-        payload=b"example-package-bytes"
+        control=io.BytesIO()
+        metadata=b"Package: libexample\nVersion: 1.0-2+b1\nArchitecture: amd64\nSource: example (1.0-2)\n"
+        with tarfile.open(fileobj=control,mode="w:gz") as tar:
+            info=tarfile.TarInfo("./control")
+            info.size=len(metadata)
+            tar.addfile(info,io.BytesIO(metadata))
+        def ar_member(name,data):
+            header=f"{name+'/':<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n".encode()
+            return header+data+(b"\n" if len(data)%2 else b"")
+        payload=b"!<arch>\n"+ar_member("debian-binary",b"2.0\n")+ar_member("control.tar.gz",control.getvalue())
         digest=hashlib.sha256(payload).hexdigest()
         index=gzip.compress(f"Package: libexample\nVersion: 1.0-2+b1\nArchitecture: amd64\nSource: example (1.0-2)\nFilename: pool/libexample.deb\nSize: {len(payload)}\nSHA256: {digest}\n\n".encode())
         date=now-timedelta(days=age)
@@ -104,6 +113,8 @@ class TrustTests(unittest.TestCase):
             row,info=next(apt_index(client,policy,verifier,now))
             self.assertEqual(row["source_version"],"1.0-2")
             self.assertEqual(verify_artifact(client,policy,verifier,row,info,"deb")[0],"VERIFIED")
+            with self.assertRaises(ValueError):
+                verify_artifact(client,policy,verifier,dict(row,name="different"),info,"deb")
             resources["https://packages.example/pool/libexample.deb"]=b"malicious"
             with self.assertRaises(ValueError):
                 verify_artifact(client,policy,verifier,row,info,"deb")
