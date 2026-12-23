@@ -1010,3 +1010,5 @@ Object.assign(strings, {
     "Pacman-Datenbankname (optional)"
   ]
 });
+
+Object.assign(strings, {initial_password:["Change the initial password before using PatchBeacon.","Ändere das Initialpasswort, bevor du PatchBeacon verwendest."]});
