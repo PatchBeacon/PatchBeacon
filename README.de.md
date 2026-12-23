@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./LICENSE)
+[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./license)
 
 Zentrale Plattform zur Überwachung von Schwachstellen und Sicherheitsupdates in Linux-Infrastrukturen.
 
@@ -17,6 +17,10 @@ Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, Po
 - [Linux-Monitoring und Distributionsabdeckung](docs/de/linux-monitoring.md)
 - [Unterstützte Linux-Releases (ab 2018)](docs/de/supported-linux.md)
 - [Live-Repository-Prüfung und Vertrauen](docs/de/repository-trust.md)
+
+## KI-gestützte Entwicklung
+
+Dieses Projekt wurde mithilfe künstlicher Intelligenz (KI) entwickelt. Der KI-generierte Quellcode wurde von einem Menschen überprüft. Die menschliche Überprüfung stellt keine Garantie für Fehlerfreiheit, Sicherheit oder Eignung für einen bestimmten Zweck dar.
 
 ## Lizenz
 
