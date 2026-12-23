@@ -1,0 +1,53 @@
+name: Backend tests
+
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - 'config/**'
+      - '.github/workflows/backend.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'config/**'
+      - '.github/workflows/backend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: patchbeacon
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: patchbeacon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U patchbeacon -d patchbeacon_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PATCHBEACON_CONFIG: ${{ github.workspace }}/config/patchbeacon.example.toml
+      PATCHBEACON_DATABASE_URL: postgresql+psycopg://patchbeacon:ci-only-password@localhost:5432/patchbeacon_test
+      PATCHBEACON_TEST_DATABASE_URL: postgresql+psycopg://patchbeacon:ci-only-password@localhost:5432/patchbeacon_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install .
+      - run: python -m compileall -q patchbeacon migrations tests
+      - run: alembic upgrade head
+      - run: python -m unittest discover -s tests -v
+      - run: alembic downgrade base
+      - run: alembic upgrade head
