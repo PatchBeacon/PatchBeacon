@@ -77,7 +77,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
             findings.append(dict(package_ordinal=ordinal, package=package.name,
                 installed_version=package.version, cve=rule.cve, vendor_source=row["source"],
-                fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, **asdict(finding)))
+                fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
         cve_refs = {}
         cves = sorted({item["cve"] for item in findings})
         if cves:
@@ -104,6 +104,6 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
     return dict(snapshot_id=snapshot_id, distribution=distro.id, release=distro.release,
                 installed_packages=total, packages_with_rules=len(matched),
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
-                repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k != "candidates"},
+                repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k not in ("candidates","installed_origins")},
                 repository_update_candidates=update_candidates,
                 coverage_warning="Missing rules do not mean not affected. Repository observations use cached metadata; version matches do not establish provenance or live availability.")
