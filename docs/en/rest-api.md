@@ -67,6 +67,7 @@ All paths below are relative to /api/v1.
 | PATCH /hosts/{host_key}/state | admin |
 | GET /users; POST /users; PATCH /users/{username} | admin |
 | GET /audit | admin |
+| GET /configuration/repositories; GET /configuration/notifications | admin |
 
 Most listing routes accept limit (1–500) and offset. Assessment findings can be filtered by cve and status. Repository report and assessment summary can be large on large hosts. A 32 KiB request body limit applies to JSON mutation requests; streaming bodies are not accepted. The API returns 401 for unauthenticated requests, 403 for denied roles, 404 for absent resources, 409 for conflicting changes or busy resources, 422 for invalid JSON schema and 429 for global login rate limits. Domain validation errors return 400. Detailed validation errors are intentionally not echoed to avoid disclosing secrets.
 
