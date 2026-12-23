@@ -17,7 +17,7 @@ from .repository_live import collect_live, load_policy
 from .repository_trust import KeyVerifier
 from .release_policy import supported_release
 from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, scan_hosts, SchedulerBusy
-from .assessment_history import assess_and_store, history, assessment_details, STATUSES
+from .assessment_history import assess_and_store, history, assessment_details, cve_history, STATUSES
 
 def main():
     parser = argparse.ArgumentParser(prog="patchbeacon")
@@ -78,6 +78,11 @@ def main():
     hist.add_argument("--host-key", required=True)
     hist.add_argument("--limit", type=int, default=50)
     hist.add_argument("--offset", type=int, default=0)
+    timeline = commands.add_parser("host-cve-history", help="Show observations of a specific CVE over time")
+    timeline.add_argument("--host-key", required=True)
+    timeline.add_argument("--cve", required=True)
+    timeline.add_argument("--limit", type=int, default=50)
+    timeline.add_argument("--offset", type=int, default=0)
     detail = commands.add_parser("assessment-show", help="Read stored assessment and paginated findings")
     detail.add_argument("--assessment-id", type=int, required=True)
     detail.add_argument("--cve")
@@ -106,7 +111,7 @@ def main():
                                   builtin_distribution=official),indent=2))
             return 0
         settings = load_settings(args.config)
-        if args.command in ("host-add","host-list","host-enable","host-disable","scan-managed","host-history","assessment-show"):
+        if args.command in ("host-add","host-list","host-enable","host-disable","scan-managed","host-history","host-cve-history","assessment-show"):
             engine=make_engine(settings.database_url)
             try:
                 if args.command=="host-add":
@@ -132,6 +137,8 @@ def main():
                     return 1 if any(r["status"]=="FAILED" for r in result) else 0
                 elif args.command=="host-history":
                     result=history(engine,args.host_key,limit=args.limit,offset=args.offset)
+                elif args.command=="host-cve-history":
+                    result=cve_history(engine,args.host_key,args.cve,limit=args.limit,offset=args.offset)
                 else:
                     result=assessment_details(engine,args.assessment_id,cve=args.cve,status=args.status,
                                               limit=args.limit,offset=args.offset)
