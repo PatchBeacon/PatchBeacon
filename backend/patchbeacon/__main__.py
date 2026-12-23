@@ -18,6 +18,7 @@ from .repository_trust import KeyVerifier
 from .release_policy import supported_release
 from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, scan_hosts, SchedulerBusy
 from .assessment_history import assess_and_store, history, assessment_details, cve_history, STATUSES
+from .notifications import dispatch, load_channels, list_events
 
 def main():
     parser = argparse.ArgumentParser(prog="patchbeacon")
@@ -47,6 +48,7 @@ def main():
     assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
     assess.add_argument("--snapshot-id", type=int, required=True)
     assess.add_argument("--store", action="store_true", help="Append an immutable assessment observation")
+    assess.add_argument("--notify", action="store_true", help="Record notifications for the current registered-host snapshot; requires --store")
     assess.add_argument("--evidence-file", type=Path, help="Optional verified per-package provenance and candidate evidence (JSON)")
     assess.add_argument("--upstream-release", help="Explicit Debian release for Kali reference-only cross-check")
     repositories = commands.add_parser("repositories", help="Show repository observations for an inventory snapshot")
@@ -90,6 +92,12 @@ def main():
     detail.add_argument("--status", choices=STATUSES)
     detail.add_argument("--limit", type=int, default=100)
     detail.add_argument("--offset", type=int, default=0)
+    delivery = commands.add_parser("notification-dispatch", help="Deliver pending notification events")
+    delivery.add_argument("--policy", type=Path)
+    delivery.add_argument("--limit", type=int, default=100)
+    events = commands.add_parser("notification-list", help="List event and delivery history")
+    events.add_argument("--host-key")
+    events.add_argument("--limit", type=int, default=100)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -112,6 +120,20 @@ def main():
                                   builtin_distribution=official),indent=2))
             return 0
         settings = load_settings(args.config)
+        if args.command in ("notification-dispatch","notification-list"):
+            engine=make_engine(settings.database_url)
+            try:
+                if args.command=="notification-list":
+                    result=list_events(engine,host_key=args.host_key,limit=args.limit)
+                else:
+                    try:
+                        result=dispatch(engine,load_channels(args.policy),limit=args.limit)
+                    except SchedulerBusy:
+                        result={"skipped":"dispatcher_busy"}
+                print(json.dumps(result,indent=2,default=str))
+                return 1 if args.command=="notification-dispatch" and (result.get("retry") or result.get("failed")) else 0
+            finally:
+                engine.dispose()
         if args.command in ("host-add","host-list","host-enable","host-disable","scan-managed","host-history","host-cve-history","assessment-show"):
             engine=make_engine(settings.database_url)
             try:
@@ -176,8 +198,11 @@ def main():
                 raise ValueError("Evidence must be a JSON object")
             engine = make_engine(settings.database_url)
             try:
+                if args.notify and not args.store:
+                    raise ValueError("--notify requires --store")
                 assessor = assess_and_store if args.store else assess_snapshot
-                print(json.dumps(assessor(engine, args.snapshot_id, evidence, upstream_release=args.upstream_release), indent=2))
+                options={"notify":args.notify} if args.store else {}
+                print(json.dumps(assessor(engine, args.snapshot_id, evidence, upstream_release=args.upstream_release, **options), indent=2))
             finally:
                 engine.dispose()
             return 0
