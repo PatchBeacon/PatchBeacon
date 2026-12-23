@@ -11,6 +11,7 @@ class Distribution:
     rolling: bool
     variant: str = ""
     version_id: str = ""
+    pretty_name: str = ""
 
 # Never use ID_LIKE to silently treat derivatives as the upstream distribution.
 DISTROS = {
@@ -38,7 +39,7 @@ def detect_distribution(os_release: str) -> Distribution:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        if key not in ("ID", "VERSION_ID", "VERSION_CODENAME", "UBUNTU_CODENAME"):
+        if key not in ("ID", "VERSION_ID", "VERSION_CODENAME", "UBUNTU_CODENAME", "PRETTY_NAME"):
             continue
         parts = shlex.split(value, comments=False, posix=True)
         if len(parts) > 1:
@@ -49,11 +50,11 @@ def detect_distribution(os_release: str) -> Distribution:
         raise ValueError("Unsupported distribution: " + raw_id)
     distro, family, rolling = DISTROS[raw_id]
     version_id = fields.get("VERSION_ID", "")
-    release = "rolling" if rolling and distro in ("arch", "manjaro", "kali") else version_id or ("rolling" if rolling else "")
+    release = "rolling" if rolling else version_id or (fields.get("VERSION_CODENAME", "") if distro == "debian" else "")
     if not release:
         raise ValueError("Missing distribution release")
     return Distribution(distro, family, release,
-                        fields.get("VERSION_CODENAME") or fields.get("UBUNTU_CODENAME", ""), rolling, raw_id, version_id)
+                        fields.get("VERSION_CODENAME") or fields.get("UBUNTU_CODENAME", ""), rolling, raw_id, version_id, fields.get("PRETTY_NAME", ""))
 
 @dataclass(frozen=True)
 class Package:
