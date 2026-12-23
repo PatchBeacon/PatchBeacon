@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .database import Provider, Advisory, AdvisoryRevision, RevisionVulnerability
 
 def store_document(session: Session, metadata_url: str, provider_name: str,
-                   source_url: str, payload: bytes) -> bool:
+                   source_url: str, payload: bytes, evidence: dict | None = None) -> bool:
     """Store a previously validated document; return True for a new revision."""
     document = json.loads(payload)
     tracking = document["document"]["tracking"]
@@ -30,6 +30,7 @@ def store_document(session: Session, metadata_url: str, provider_name: str,
         advisory_id=advisory_id, version=tracking["version"],
         sha256=hashlib.sha256(payload).hexdigest(), source_url=source_url,
         release_date=release, raw_document=document, original_bytes=payload,
+        **(evidence or {}),
     ).on_conflict_do_nothing(
         index_elements=[AdvisoryRevision.advisory_id, AdvisoryRevision.sha256]
     ).returning(AdvisoryRevision.id)
