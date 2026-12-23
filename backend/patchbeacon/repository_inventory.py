@@ -19,6 +19,7 @@ class RepositoryReport:
     issues: list[str] = field(default_factory=list)
     installed_origins: list[dict] = field(default_factory=list)
     mode: str = "cache_only"
+    installed_integrity: dict | None = None
 
 def label(value):
     return value if NAME.fullmatch(value or "") else "redacted-" + hashlib.sha256((value or "").encode()).hexdigest()[:16]
