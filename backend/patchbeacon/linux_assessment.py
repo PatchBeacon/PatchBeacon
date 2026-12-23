@@ -68,7 +68,20 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             findings.append(dict(package_ordinal=ordinal, package=package.name,
                 installed_version=package.version, cve=rule.cve, vendor_source=row["source"],
                 fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, **asdict(finding)))
+        cve_refs = {}
+        cves = sorted({item["cve"] for item in findings})
+        if cves:
+            for ref in conn.execute(text("""
+                SELECT DISTINCT v.cve_id, a.tracking_id, p.name AS provider, l.revision_id
+                FROM revision_vulnerabilities v
+                JOIN latest_advisory_revisions l ON l.revision_id=v.revision_id
+                JOIN advisories a ON a.id=l.advisory_id
+                JOIN providers p ON p.id=a.provider_id
+                WHERE v.cve_id = ANY(CAST(:cves AS text[]))
+            """), {"cves": cves}).mappings():
+                cve_refs.setdefault(ref["cve_id"], []).append(
+                    {key: ref[key] for key in ("tracking_id", "provider", "revision_id")})
     return dict(snapshot_id=snapshot_id, distribution=distro.id, release=distro.release,
                 installed_packages=total, packages_with_rules=len(matched),
-                packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings,
+                packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
                 coverage_warning="Missing rules do not mean not affected.")
