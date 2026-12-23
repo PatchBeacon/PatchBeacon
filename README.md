@@ -2,7 +2,7 @@
 
 [Deutsch](README.de.md)
 
-[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./LICENSE)
+[![License: SACL v1.0](https://img.shields.io/badge/license-SACL%20v1.0-blue.svg)](./license)
 
 A centralized vulnerability and patch monitoring
 platform for Linux infrastructures.
@@ -19,6 +19,10 @@ The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, 
 - [Linux monitoring and distribution coverage](docs/en/linux-monitoring.md)
 - [Supported Linux releases (2018+)](docs/en/supported-linux.md)
 - [Live repository verification and trust](docs/en/repository-trust.md)
+
+## AI-assisted development
+
+This project was developed with the assistance of artificial intelligence (AI). The AI-generated source code has been reviewed by a human. Human review does not constitute a guarantee of correctness, security, or fitness for a particular purpose.
 
 ## License
 
