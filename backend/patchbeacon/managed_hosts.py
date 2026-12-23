@@ -178,7 +178,8 @@ def collect_managed(host,settings):
     host.validate()
     target=host.target()
     # User aliases can still resolve to UID 0; refuse those too.
-    if run(target,("id","-u")).strip()=="0":
+    uid=run(target,("id","-u")).strip()
+    if not uid.isdecimal() or int(uid)==0:
         raise ValueError("Refusing privileged SSH account")
     inventory=collect(target)
     report=inventory.repository_report
@@ -197,7 +198,7 @@ def scan_status(report):
     if distro in ("debian","arch"):
         names=(distro,)
     elif distro=="fedora":
-        names=("fedora-",)
+        names=("fedora-"+report["release"]+"-",)
     elif distro in ("kali","manjaro"):
         names=()
     else:
@@ -217,13 +218,7 @@ def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
     try:
         inventory=collector(config,settings)
         stage="persist_inventory"
-        snapshot_id=save_inventory(engine,config.host_key,inventory)
-        with conn.begin():
-            if conn.execute(text("""
-                UPDATE host_scan_runs SET snapshot_id=:snapshot,stage='assessment'
-                WHERE id=:id AND status='RUNNING'
-            """),dict(id=rid,snapshot=snapshot_id)).rowcount!=1:
-                raise RuntimeError("Scan ownership lost")
+        snapshot_id=save_inventory(engine,config.host_key,inventory,scan_run_id=rid)
         stage="assessment"
         report=assess_snapshot(engine,snapshot_id,upstream_release=config.upstream_release)
         stage="persist_assessment"
