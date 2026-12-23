@@ -112,6 +112,7 @@ def audit_host_change(conn,actor,action,target):
 def register_host(engine,config,*,replace=False,actor=None):
     config.validate()
     with scheduler_lock(engine,host_lock_id(config.host_key)) as conn, conn.begin():
+        audit_host_change(conn,actor,"host.update" if replace else "host.create",config.host_key)
         current=conn.execute(text("SELECT host_key FROM managed_hosts WHERE host_key=:host_key"),
                              {"host_key":config.host_key}).scalar_one_or_none()
         if current and not replace:
@@ -135,10 +136,10 @@ def register_host(engine,config,*,replace=False,actor=None):
                 VALUES (:host_key,:hostname,:username,:port,:identity_file,:known_hosts,
                     :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release,:scan_timeout_seconds)
             """),asdict(config))
-        audit_host_change(conn,actor,"host.update" if replace else "host.create",config.host_key)
 
 def set_enabled(engine,host_key,enabled,*,actor=None):
     with scheduler_lock(engine,host_lock_id(host_key)) as conn, conn.begin():
+        audit_host_change(conn,actor,"host.enable" if enabled else "host.disable",host_key)
         if conn.execute(text("""
             UPDATE managed_hosts SET enabled=:enabled,updated_at=now(),
                 scan_requested=CASE WHEN :enabled THEN scan_requested ELSE false END,
@@ -146,7 +147,6 @@ def set_enabled(engine,host_key,enabled,*,actor=None):
             WHERE host_key=:host
         """),dict(host=host_key,enabled=enabled)).rowcount!=1:
             raise ValueError("Unknown host")
-        audit_host_change(conn,actor,"host.enable" if enabled else "host.disable",host_key)
 
 def list_hosts(engine,*,limit=None,offset=0):
     with engine.connect() as conn:
@@ -360,6 +360,17 @@ def supervised_scan(conn,rid,host,settings):
     except OSError:
         error="worker_launch_error"
     with conn.begin():
+        # A killed client may leave a PostgreSQL statement executing until the
+        # server notices disconnect. Terminate only sessions tagged with this
+        # exact run ID, owned by this database role in this database.
+        conn.execute(text("SET LOCAL statement_timeout = '10s'"))
+        conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+        conn.execute(text("""
+            SELECT pg_terminate_backend(pid,1000) FROM pg_stat_activity
+            WHERE datname=current_database() AND usename=current_user
+              AND application_name=:application AND pid<>pg_backend_pid()
+              AND backend_type='client backend'
+        """),dict(application=f"patchbeacon-scan-{rid}")).all()
         row=conn.execute(text("""
             SELECT r.status,r.stage,r.error_code,r.snapshot_id,a.id AS assessment_id
             FROM host_scan_runs r LEFT JOIN host_assessments a ON a.scan_run_id=r.id
