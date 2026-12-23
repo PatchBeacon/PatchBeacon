@@ -64,7 +64,10 @@ def approved_file(root,name):
     """Only locally provisioned basenames, never arbitrary file paths."""
     if not FILE.fullmatch(name):
         raise ValueError("Invalid local credential alias")
-    root=root.resolve(strict=True)
+    try:
+        root=root.resolve(strict=True)
+    except OSError:
+        raise ValueError('Credential directory unavailable') from None
     file=root/name
     if file.is_symlink() or not file.is_file() or file.resolve().parent!=root:
         raise ValueError("Unknown local credential alias")
@@ -185,8 +188,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return {"changed":True,"reauthenticate":True}
 
     @router.get("/users")
-    def users(p=Depends(admin)):
-        return auth.list_users(engine)
+    def users(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(admin)):
+        return auth.list_users(engine,limit=limit,offset=offset)
 
     @router.post("/users",status_code=201)
     def create_user(body:UserCreate,p=Depends(admin)):
