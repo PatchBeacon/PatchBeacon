@@ -1,0 +1,65 @@
+# Zentrale Host-Verwaltung und Befundhistorie
+
+[English](../en/managed-hosts.md)
+
+Voraussetzung sind Migration 0010 und das aktuelle Backend. Host-IDs sind stabile logische Identitäten. Für einen anderen Rechner eine neue ID verwenden; eine ausdrückliche Konfigurationsänderung behält die Historie.
+
+## Host registrieren
+
+Auf dem Zielsystem einen eigenen SSH-Benutzer ohne Root-Rechte anlegen, nur die für Paketabfragen nötigen Leserechte gewähren und den öffentlichen Schlüssel des Collectors in authorized_keys hinterlegen. Den SSH-Host-Key unabhängig prüfen, bevor er in known_hosts eingetragen wird. Kein Root-Konto, keine Passwortanmeldung, kein Agent-Forwarding und keine automatische Host-Key-Akzeptanz.
+
+Auf dem Collector den privaten SSH-Schlüssel mit Modus 0600 und Eigentümer patchbeacon ablegen. Die vertrauenswürdige known_hosts-Datei muss für patchbeacon lesbar sein. Absolute Pfade unter /etc/patchbeacon/ssh verwenden (nicht /home, da der systemd-Dienst diesen Bereich schützt). In der Datenbank stehen lokale Pfade, keine Schlüsselbytes. Schreibzugriff auf Host-Konfiguration, Schlüssel und Richtlinien ausschließlich vertrauenswürdigen Administratoren gewähren. Die CLI ist eine administrative Schnittstelle, keine uneingeschränkte API.
+
+```bash
+sudo -u patchbeacon /opt/patchbeacon/.venv/bin/python -m patchbeacon host-add \
+  --host-key server-01 --host server01.example.internal --user monitor \
+  --identity-file /etc/patchbeacon/ssh/server-01.key \
+  --known-hosts /etc/patchbeacon/ssh/known_hosts \
+  --interval-minutes 30
+```
+
+Standard-Port 22, Standardintervall 30 Minuten (zulässig: 5–10080). Neue Hosts sind sofort fällig. Optionale Flags: --port, --cache-only, --live-policy (absoluter lokaler Richtlinienpfad), --verify-installed LIMIT (1–1000) und --upstream-release (explizite unterstützte Debian-Referenz für Kali). Live-Prüfung ist standardmäßig aktiv und nutzt die freigegebenen Vertrauensrichtlinien. Die Integritätsprüfung installierter Dateien ist optional. Siehe [Repository-Vertrauen](repository-trust.md).
+
+Zum Ersetzen der Einstellungen host-add mit --replace und der vollständigen gewünschten Konfiguration wiederholen. Nicht gesetzte optionale Felder kehren zu ihren Standardwerten zurück. Der Aktivierungsstatus bleibt erhalten. Dieselbe Host-ID nur für denselben logischen Rechner verwenden.
+
+## Scans durchführen
+
+Die folgenden Beispiele sind Unterbefehle derselben installierten Python-CLI mit konfigurierter Datenbankverbindung und Dienstidentität.
+
+```text
+host-list
+scan-managed --host-key server-01
+scan-managed --limit 10
+host-disable --host-key server-01
+host-enable --host-key server-01
+```
+
+Ein ausdrücklich angeforderter manueller Scan kann auch einen deaktivierten Host scannen. Nur der automatische Scheduler berücksichtigt den Aktivierungsstatus. Bei Reaktivierung wird der Host sofort fällig. Der bisherige Ad-hoc-Befehl scan-host bleibt verfügbar und verwendet die Scheduler-Sperre nicht.
+
+Nach der Datenbankmigration den neuen Timer installieren und aktivieren:
+
+```bash
+sudo install -m 0644 /opt/patchbeacon/deploy/systemd/patchbeacon-host-scan.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now patchbeacon-host-scan.timer
+sudo systemctl list-timers patchbeacon-host-scan.timer
+sudo journalctl -u patchbeacon-host-scan.service
+```
+
+Der Timer prüft jede Minute. Pro Lauf werden bis zu zehn fällige Hosts nacheinander nach Fälligkeit abgearbeitet. Das nächste Intervall beginnt nach Abschluss des Scans; fehlgeschlagene Scans werden nach fünf Minuten erneut versucht. Eine PostgreSQL-Session-Advisory-Sperre serialisiert verwaltete Scans und Konfigurationsänderungen. Ein besetzter Scheduler wird automatisch übersprungen. Ein Prozessabbruch hinterlässt RUNNING; beim nächsten Lauf mit Sperre wird der Eintrag als ABANDONED markiert und wieder fällig. Während SSH- und Netzwerkzugriffen bleibt keine Datenbanktransaktion offen. Der Dienst hat ein Gesamt-Timeout von 45 Minuten. Lange Scans und große Umgebungen können nachfolgende Hosts verzögern. Parallele Worker und ein festes Timeout je Host sind noch nicht implementiert. Ad-hoc-Scans desselben Hosts nicht parallel ausführen, sofern doppelte Snapshots unerwünscht sind.
+
+## Historische CVE-Befunde
+
+```text
+host-history --host-key server-01
+assessment-show --assessment-id 1
+assessment-show --assessment-id 1 --status VULNERABLE
+host-cve-history --host-key server-01 --cve CVE-2025-1234
+assess-host --snapshot-id 1 --store
+```
+
+Alle verwalteten Scans speichern automatisch ihre Befunde. Vorhandene Snapshots lassen sich gegen aktuelle Daten neu bewerten und mit --store zusätzlich speichern. Das erzeugt einen neuen Befundstand, ohne ältere zu ersetzen. Optional können mit assess-host --evidence-file verifizierte Nachweise für den konkreten Snapshot übergeben werden. Alte Nachweise nicht ungeprüft auf einen neueren Snapshot übertragen.
+
+Migration 0010 ergänzt managed_hosts, host_scan_runs, host_assessments und host_assessment_findings. Gespeichert werden die genaue Regel, Vendor-Feed-Snapshot-ID, Hash und Prüfzeit, CSAF-Revisionsverweise, Paketversion, Architektur, Repository-Evidenz und Statuszähler. Die Abfragen verwenden einen konsistenten PostgreSQL-Snapshot; historische Befunde und Scan-Abschluss werden gemeinsam committed. Inventar und Scan-Zuordnung werden atomar gespeichert und bleiben bei späteren Bewertungsfehlern erhalten. Befunde sind nach CVE und Status indiziert, Abfragen unterstützen Seitenaufteilung. Über die Anwendung werden historische Einträge nur angehängt; Datenbankadministratoren behalten ihre regulären Rechte. Es erfolgt keine automatische Löschung.
+
+Scan-Status: RUNNING, COMPLETED, PARTIAL, FAILED und ABANDONED. COMPLETED bedeutet erfolgreiche Verarbeitung ohne erkannte Abdeckungslücke, nicht Schwachstellenfreiheit. PARTIAL umfasst fehlende oder nicht kürzlich geprüfte erwartete Feeds, ungeklärte UNKNOWN-Befunde oder Probleme bei der Repository-Beobachtung. Die Zähler beziehen sich auf einzelne Herstellerregel-Befunde, nicht eindeutige CVEs. Ein Paket ohne Regel oder eine nicht beobachtete CVE (NOT_OBSERVED) beweist keine Behebung. Automatische Scans erfinden keine Paketherkunft oder Produktstream-Nachweise; viele Befunde können deshalb trotz verifiziertem Paketkandidaten UNKNOWN bleiben. Vollständige historische Distributionsabdeckung, Kernel-/Livepatch-Bewertung, Konfliktauflösung, Benachrichtigungen und Weboberfläche bleiben separate Aufgaben.
