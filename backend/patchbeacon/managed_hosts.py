@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import re
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
@@ -133,12 +134,13 @@ def set_enabled(engine,host_key,enabled):
     with scheduler_lock(engine,host_lock_id(host_key)) as conn, conn.begin():
         if conn.execute(text("""
             UPDATE managed_hosts SET enabled=:enabled,updated_at=now(),
+                scan_requested=CASE WHEN :enabled THEN scan_requested ELSE false END,
                 next_scan_at=CASE WHEN :enabled THEN now() ELSE next_scan_at END
             WHERE host_key=:host
         """),dict(host=host_key,enabled=enabled)).rowcount!=1:
             raise ValueError("Unknown host")
 
-def list_hosts(engine):
+def list_hosts(engine,*,limit=None,offset=0):
     with engine.connect() as conn:
         return [dict(row) for row in conn.execute(text("""
             SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
@@ -151,8 +153,8 @@ def list_hosts(engine):
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
             LEFT JOIN LATERAL (SELECT id,status_counts,assessed_at FROM host_assessments
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
-            ORDER BY h.host_key
-        """)).mappings()]
+            ORDER BY h.host_key LIMIT :limit OFFSET :offset
+        """),dict(limit=limit,offset=offset)).mappings()]
 
 def recover_abandoned(conn,host_key):
     # Only called under the scheduler lock. A prior process may have died
@@ -341,7 +343,7 @@ def supervised_scan(conn,rid,host,settings):
     # child has stopped and the final database state has been reconciled.
     timeout=host.scan_timeout_seconds or settings.scan_timeout_seconds
     payload=json.dumps(dict(run_id=rid,host=asdict(host),settings=asdict(settings),
-                            parent_pid=os.getpid(),parent_thread=__import__('threading').get_native_id())).encode()
+                            parent_pid=os.getpid(),parent_thread=threading.get_native_id())).encode()
     error="worker_exit"
     try:
         run_with_deadline([sys.executable,"-m","patchbeacon.scan_worker"],payload,timeout)
