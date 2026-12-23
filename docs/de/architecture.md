@@ -50,10 +50,14 @@ JOIN revision_products p ON p.revision_id = s.revision_id
 WHERE s.status = 'known_affected';
 ```
 
-Eine vendor_fix-Remediation ist eine Aussage des Herausgebers, kein Nachweis dafür, dass ein Paket in einem bestimmten Linux-Repository verfügbar oder auf einem Host installiert ist. Paketmanager-spezifische Versionsvergleiche und die Zuordnung zu Hosts und Repositories folgen separat. Nicht-CVSS-Metriken bleiben im Originaldokument erhalten.
+Eine vendor_fix-Remediation ist eine Aussage des Herausgebers, kein Nachweis dafür, dass ein Paket in einem bestimmten Linux-Repository verfügbar oder auf einem Host installiert ist. Paketmanager-spezifische Versionsvergleiche und die Zuordnung zu Hosts und Repositories sind als separate Komponenten implementiert. Nicht-CVSS-Metriken bleiben im Originaldokument erhalten.
 
 ## Repository Intelligence
 
 Host-Snapshots enthalten jetzt Repository-Scans, konfigurierte Quellen und Kandidaten aus dem Cache. Die Migrationen 0007/0008 speichern diese Beobachtungen unabhängig von CSAF und Herstellerdaten. Die Repository-Intelligence-Auswertung vergleicht paketmanagerspezifische Kandidaten mit CVE-Fixgrenzen, leitet aber weder die Betroffenheit eines Fremdpakets noch ein Live-Update allein aus einer passenden Cache-Version ab. Siehe [Linux-Monitoring](linux-monitoring.md).
 
 Die Live-Repository-Prüfung ergänzt unabhängige gepinnte Signaturschlüssel, signierte Indexprüfung und Paketdownload-Nachweise zu demselben Snapshot. Siehe [Repository-Vertrauen](repository-trust.md).
+
+## Host-Planung und Befundhistorie
+
+Migration 0010 ergänzt stabile Host-IDs, Scan-Lebenszyklen und fortgeschriebene Befundbeobachtungen. Eine Session-Advisory-Sperre koordiniert manuelle verwaltete Scans und den systemd-Scheduler. Eine Repeatable-Read-Bewertung erfasst konkrete Feed-Revisionen und Regelinhalte; Scan-Abschluss und Befunde werden gemeinsam gespeichert. Unterbrochene Worker werden im nächsten Scheduler-Lauf erkannt. Siehe [Host-Verwaltung](managed-hosts.md).
