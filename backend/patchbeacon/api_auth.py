@@ -7,7 +7,7 @@ from argon2.exceptions import VerificationError, InvalidHashError
 from sqlalchemy import text
 
 ROLES=("admin","operator","viewer")
-USERNAME=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+USERNAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 TOKEN=re.compile(r"[A-Za-z0-9_-]{43}")
 HASHER=PasswordHasher(time_cost=3,memory_cost=65536,parallelism=2)
 DUMMY=HASHER.hash(secrets.token_urlsafe(32))
@@ -57,10 +57,14 @@ def require_admin(conn,actor):
     if not row or not row["enabled"] or row["role"]!="admin":
         raise AuthError("Forbidden")
 
-def create_user(engine,name,password,role,*,actor=None,bootstrap=False):
+def create_user(engine,name,password,role,*,actor=None,bootstrap=False,must_change_password=False):
     username(name)
+    if password=="Administrator" and not must_change_password:
+        raise ValueError("Default password is reserved for first installation")
     if role not in ROLES or (bootstrap and role!="admin"):
         raise ValueError("Invalid role")
+    if must_change_password and (not bootstrap or actor is not None):
+        raise ValueError("Initial password flag requires local bootstrap")
     hashed=password_hash(password)
     with engine.begin() as conn:
         lock(conn,USER_LOCK)
@@ -68,9 +72,9 @@ def create_user(engine,name,password,role,*,actor=None,bootstrap=False):
         if bootstrap and conn.execute(text("SELECT EXISTS(SELECT 1 FROM api_users)")).scalar_one():
             raise Conflict("Bootstrap already completed")
         if not conn.execute(text("""
-            INSERT INTO api_users(username,password_hash,role) VALUES (:u,:p,:r)
+            INSERT INTO api_users(username,password_hash,role,must_change_password) VALUES (:u,:p,:r,:change)
             ON CONFLICT DO NOTHING
-        """),dict(u=name,p=hashed,r=role)).rowcount:
+        """),dict(u=name,p=hashed,r=role,change=must_change_password)).rowcount:
             raise Conflict("User exists")
         audit(conn,actor or "local-cli","user.create",name)
 
@@ -80,6 +84,8 @@ def update_user(engine,name,*,role=None,enabled=None,password=None,actor=None):
         raise ValueError("Invalid role")
     if enabled is not None and type(enabled) is not bool:
         raise ValueError("Invalid enabled flag")
+    if password=="Administrator":
+        raise ValueError("Default password is reserved for first installation")
     hashed=password_hash(password) if password is not None else None
     if role is None and enabled is None and hashed is None:
         raise ValueError("No changes specified")
@@ -97,7 +103,8 @@ def update_user(engine,name,*,role=None,enabled=None,password=None,actor=None):
             if count<=1:
                 raise Conflict("Cannot remove the last enabled administrator")
         conn.execute(text("""
-            UPDATE api_users SET role=:r,enabled=:e,password_hash=COALESCE(CAST(:p AS text),password_hash)
+            UPDATE api_users SET role=:r,enabled=:e,password_hash=COALESCE(CAST(:p AS text),password_hash),
+                must_change_password=CASE WHEN CAST(:p AS text) IS NOT NULL THEN false ELSE must_change_password END
             WHERE username=:u
         """),dict(r=new_role,e=new_enabled,p=hashed,u=name))
         conn.execute(text("DELETE FROM api_sessions WHERE username=:u"),{"u":name})
@@ -131,7 +138,7 @@ def login(engine,name,password):
             limited=True
         else:
             row=conn.execute(text("""
-                SELECT username,password_hash,role,enabled FROM api_users WHERE username=:u FOR UPDATE
+                SELECT username,password_hash,role,enabled,must_change_password FROM api_users WHERE username=:u FOR UPDATE
             """),{"u":name}).mappings().one_or_none()
             # Unknown or disabled accounts use the same generic response.
             if row and row["enabled"] and increment(conn,"user:"+name,900)>5:
@@ -152,7 +159,7 @@ def login(engine,name,password):
                     VALUES (:t,:u,now()+interval '8 hours') RETURNING expires_at
                 """),dict(t=digest(token),u=name)).scalar_one()
                 audit(conn,name,"session.login",name)
-                result=dict(access_token=token,token_type="bearer",expires_at=expiry,role=row["role"])
+                result=dict(access_token=token,token_type="bearer",expires_at=expiry,role=row["role"],must_change_password=row["must_change_password"])
     if limited:
         raise LoginLimited("Too many login attempts")
     if result is None:
@@ -164,7 +171,7 @@ def authenticate(engine,token):
         raise AuthError("Invalid session")
     with engine.connect() as conn:
         row=conn.execute(text("""
-            SELECT u.username,u.role FROM api_sessions s JOIN api_users u USING(username)
+            SELECT u.username,u.role,u.must_change_password FROM api_sessions s JOIN api_users u USING(username)
             WHERE s.token_hash=:t AND s.expires_at>now() AND u.enabled
         """),{"t":digest(token)}).mappings().one_or_none()
     if row is None:
@@ -177,6 +184,8 @@ def logout(engine,principal):
         audit(conn,principal["username"],"session.logout",principal["username"])
 
 def change_password(engine,principal,old,new):
+    if old==new or new=="Administrator":
+        raise ValueError("Choose a different non-default password")
     hashed=password_hash(new)
     with engine.begin() as conn:
         lock(conn,USER_LOCK)
@@ -186,6 +195,6 @@ def change_password(engine,principal,old,new):
         """),{"u":name}).mappings().one_or_none()
         if not row or not row["enabled"] or not valid_password(row["password_hash"],old):
             raise AuthError("Invalid credentials")
-        conn.execute(text("UPDATE api_users SET password_hash=:p WHERE username=:u"),dict(p=hashed,u=name))
+        conn.execute(text("UPDATE api_users SET password_hash=:p,must_change_password=false WHERE username=:u"),dict(p=hashed,u=name))
         conn.execute(text("DELETE FROM api_sessions WHERE username=:u"),{"u":name})
         audit(conn,name,"user.password",name)
