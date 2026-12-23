@@ -113,6 +113,10 @@ class APITests(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.execute(text("UPDATE managed_hosts SET identity_file='/etc/passwd' WHERE host_key=:h"),{"h":self.host})
         self.assertEqual(self.client.get(endpoint+"/config",headers=self.a).status_code,409)
+        self.assertEqual(self.client.get(self.base+"/configuration/repositories",headers=self.v).status_code,403)
+        self.assertEqual(self.client.get(self.base+"/configuration/notifications",headers=self.o).status_code,403)
+        self.assertEqual(self.client.get(self.base+"/configuration/repositories",headers=self.a).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/configuration/notifications",headers=self.a).status_code,200)
         self.assertEqual(self.client.get(self.base+"/findings").status_code,401)
         self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
         self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
