@@ -1,0 +1,174 @@
+# Source-Available Community License (SACL)
+Version 1.0
+
+Copyright (c) 2026 PatchBeacon
+
+## 1. Definitions
+
+For the purposes of this License:
+
+- **"Software"** means the source code, object code, documentation, configuration files, and associated materials expressly made available under this License.
+- **"Licensor"** means the copyright holder or other party authorized to grant rights under this License.
+- **"Licensee"** means any individual or legal entity exercising rights granted under this License.
+- **"Original Software"** means the Software in its unmodified form, as officially released by the Licensor.
+- **"Modified Software"** means any version of the Software containing modifications, additions, deletions, adaptations, or other changes to the Original Software.
+- **"Internal Use"** means use by an individual for their own purposes or within a legal entity for its own operations, including access by employees and authorized contractors acting exclusively on its behalf.
+- **"Distribution"** means making copies of the Software available to third parties, whether in source code, binary, containerized, packaged, or any other form.
+
+## 2. Grant of License
+
+Subject to compliance with the terms of this License, the Licensor grants the Licensee a worldwide, royalty-free, non-exclusive, non-transferable license to:
+
+a. Access, download, install, and execute the Software.
+
+b. Use the Software for private, educational, research, governmental, and commercial Internal Use.
+
+c. Inspect, study, and analyze the source code of the Software.
+
+d. Modify, adapt, and extend the Software for Internal Use.
+
+e. Create copies of the Software for Internal Use, testing, backup, development, and disaster recovery.
+
+f. Redistribute the Original Software without charge, subject to Section 3.
+
+No license fees are required for the activities expressly permitted under this Section.
+
+## 3. Redistribution of Original Software
+
+The Licensee may redistribute the Original Software provided that:
+
+a. The Software remains unmodified.
+
+b. No fee or other consideration is charged for obtaining the Software.
+
+c. All original copyright notices, attribution notices, and license texts remain intact.
+
+d. A complete copy of this License accompanies every distributed copy.
+
+e. The Software is not represented as a product developed, owned, or officially endorsed by the Licensee.
+
+f. Recipients receive the Software under the terms of this License directly from the Licensor.
+
+The Licensee may not impose additional restrictions on recipients' exercise of the rights granted under this License.
+
+## 4. Restrictions on Modified Software
+
+The Licensee may create and use Modified Software exclusively for Internal Use.
+
+Without prior written permission from the Licensor, the Licensee may not:
+
+a. Distribute, publish, sell, sublicense, rent, lease, or otherwise make Modified Software available to third parties.
+
+b. Publish Modified Software through public or third-party repositories, package registries, container registries, download platforms, or similar distribution channels.
+
+c. Distribute Modified Software in source code, compiled, containerized, packaged, or embedded form.
+
+d. Provide third parties with access to Modified Software as an externally offered software product or service.
+
+The restrictions in this Section do not prohibit contributions submitted directly to the Licensor in accordance with Section 6.
+
+## 5. Commercial Restrictions
+
+Commercial Internal Use of the Software is expressly permitted.
+
+However, without a separate written commercial license from the Licensor, the Licensee may not:
+
+a. Sell, sublicense, rent, or lease the Software to third parties.
+
+b. Offer the Software as a paid hosted service, managed service, Software as a Service (SaaS), or substantially equivalent commercial offering.
+
+c. Charge third parties for access to the Software or its functionality.
+
+d. Include or bundle the Software as a component of a commercial software product distributed to third parties.
+
+e. Rebrand the Software and distribute it as an independently developed product.
+
+These restrictions do not prohibit the Licensee from using the Software to support its own commercial business operations.
+
+## 6. Contributions
+
+The Licensee may submit bug reports, patches, improvements, documentation, and other contributions directly to the Licensor through officially designated contribution channels.
+
+Such submissions are expressly permitted notwithstanding the redistribution restrictions of this License.
+
+Acceptance and licensing of contributions may be subject to a separate Contributor License Agreement (CLA) or other contribution terms established by the Licensor.
+
+Submission of a contribution does not, by itself, transfer copyright ownership or grant the Licensor rights beyond those expressly agreed upon.
+
+## 7. Intellectual Property and Attribution
+
+The Software is licensed, not sold.
+
+All rights, title, and interest in the Original Software remain with the respective copyright holders.
+
+The Licensee retains any copyright arising from independently authored modifications, subject to the restrictions applicable to Modified Software under this License.
+
+The Licensee must not remove, conceal, or materially alter copyright notices, license notices, or attribution notices contained in the Software.
+
+No rights to trademarks, product names, logos, or other branding are granted under this License, except as reasonably necessary to identify the Original Software truthfully.
+
+## 8. Commercial Licensing and Additional Features
+
+The Licensor reserves the right to:
+
+a. Offer the Software under separate commercial or alternative licenses, to the extent that the Licensor holds the necessary rights.
+
+b. Develop and distribute additional proprietary or commercial features.
+
+c. Offer enterprise editions, commercial extensions, professional support, hosting, and related services.
+
+d. Establish separate licensing terms and fees for additional products, features, and services.
+
+This License does not grant any rights to proprietary components, enterprise features, or other materials not expressly released under this License.
+
+The release of future versions under different licensing terms does not retroactively alter the rights granted for previously obtained versions under this License.
+
+## 9. Third-Party Components
+
+The Software may include or depend upon third-party components governed by separate license terms.
+
+Such components remain subject to their respective licenses.
+
+Nothing in this License is intended to restrict rights independently granted under applicable third-party licenses.
+
+## 10. Termination
+
+The rights granted under this License terminate automatically if the Licensee materially violates its terms.
+
+If the Licensee remedies the violation within thirty (30) days after becoming aware of it, the rights granted under this License shall be reinstated, unless the Licensor has expressly and lawfully terminated those rights.
+
+Upon termination, the Licensee must cease exercising the rights granted under this License unless those rights are reinstated or separately authorized by the Licensor.
+
+Provisions concerning intellectual property, warranty disclaimers, limitation of liability, and applicable law survive termination to the extent permitted by law.
+
+## 11. Disclaimer of Warranty
+
+To the maximum extent permitted by applicable law, the Software is provided "AS IS" and "AS AVAILABLE", without warranties of any kind, whether express, implied, or statutory, including warranties of merchantability, fitness for a particular purpose, accuracy, availability, and non-infringement.
+
+The Software is not guaranteed to identify every vulnerability, security advisory, affected package, or available security update.
+
+The Licensee remains responsible for independently assessing security risks and maintaining the security of its systems.
+
+## 12. Limitation of Liability
+
+To the maximum extent permitted by applicable law, the Licensor shall not be liable for indirect, incidental, special, consequential, or punitive damages arising from the use of, or inability to use, the Software.
+
+Nothing in this License excludes or limits liability where such exclusion or limitation is prohibited by applicable law, including mandatory liability for intentional misconduct, gross negligence, or injury to life, body, or health.
+
+## 13. Applicable Law
+
+This License shall be governed by the laws of the Federal Republic of Germany, subject to mandatory legal protections applicable to the Licensee.
+
+## 14. Severability
+
+If any provision of this License is found to be invalid or unenforceable, the remaining provisions shall remain in effect to the extent permitted by applicable law.
+
+## 15. Reservation of Rights
+
+All rights not expressly granted under this License are reserved by the respective rights holders.
+
+For commercial licensing, additional permissions, or other licensing inquiries, please contact:
+
+[LICENSING EMAIL ADDRESS]
+
+END OF LICENSE
