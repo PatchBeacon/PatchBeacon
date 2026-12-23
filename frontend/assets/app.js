@@ -311,5 +311,5 @@ $("language").addEventListener("change",e=>{
 });
 $("theme").addEventListener("click",()=>{state.theme=state.theme==="dark"?"light":"dark";storePreference("theme",state.theme);refreshLanguage();});
 $("modal-close").addEventListener("click",closeModal);
-$("modal").addEventListener("close",()=>{$("modal-body").replaceChildren();});
+$("modal").addEventListener("close",()=>{if(!$("modal").open)$("modal-body").replaceChildren();});
 refreshLanguage();
