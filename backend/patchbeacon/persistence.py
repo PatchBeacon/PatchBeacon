@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from .database import Provider, Advisory, AdvisoryRevision, RevisionVulnerability
 from .normalization_v1 import project
+from .product_identifiers import project_identifiers
 
 def store_document(session: Session, metadata_url: str, provider_name: str,
                    source_url: str, payload: bytes, evidence: dict | None = None) -> bool:
@@ -45,4 +46,5 @@ def store_document(session: Session, metadata_url: str, provider_name: str,
         ))
     session.flush()
     project(session, revision_id, document)
+    project_identifiers(session, revision_id)
     return True
