@@ -9,3 +9,8 @@ aggregator_url = "https://wid.cert-bund.de/.well-known/csaf-aggregator/aggregato
 timeout_seconds = 60
 # Maximum requests per second per public hostname.
 requests_per_second = 5
+
+[scheduler]
+# Independent SSH workers; range 1..8. Batch size limits due hosts per invocation.
+workers = 4
+batch_size = 100
