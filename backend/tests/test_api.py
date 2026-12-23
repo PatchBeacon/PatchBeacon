@@ -72,6 +72,9 @@ class APITests(unittest.TestCase):
         rows=self.client.get(self.base+"/hosts",headers=self.v).json()
         row=next(r for r in rows if r["host_key"]==self.host)
         self.assertEqual(row["scan_timeout_seconds"],120)
+        overview=self.client.get(self.base+"/overview",headers=self.v)
+        self.assertEqual(overview.status_code,200)
+        self.assertGreaterEqual(overview.json()["never_assessed_hosts"],1)
         self.assertNotIn("identity_file",row)
         self.assertEqual(self.client.post(endpoint+"/scan",headers=self.v).status_code,403)
         for _ in range(2):
@@ -82,12 +85,16 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.patch(endpoint+"/state",json={"enabled":False},headers=self.o).status_code,403)
         self.assertEqual(self.client.patch(endpoint+"/state",json={"enabled":False},headers=self.a).status_code,200)
         self.assertEqual(self.client.post(endpoint+"/scan",headers=self.o).status_code,409)
+        with self.engine.connect() as conn:
+            self.assertFalse(conn.execute(text("SELECT scan_requested FROM managed_hosts WHERE host_key=:h"),{"h":self.host}).scalar_one())
         self.assertEqual(self.client.get(endpoint+"/history",headers=self.v).status_code,200)
         self.assertEqual(self.client.get(self.base+"/assessments/999999999",headers=self.v).status_code,404)
         self.assertEqual(self.client.get(self.base+"/openapi.json",headers=self.v).status_code,200)
         self.assertEqual(self.client.get(self.base+"/audit",headers=self.v).status_code,403)
         audit=self.client.get(self.base+"/audit",headers=self.a).json()
         self.assertTrue(any(r["action"]=="host.scan.request" for r in audit))
+        self.assertTrue(any(r["action"]=="host.create" for r in audit))
+        self.assertTrue(any(r["action"]=="host.disable" for r in audit))
         self.assertNotIn(self.password,repr(audit))
 
     def test_session_hash_revocation_expiry_and_last_admin(self):
