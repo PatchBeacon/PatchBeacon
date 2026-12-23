@@ -1,0 +1,126 @@
+"""REST integration tests against migrated PostgreSQL and actual Argon2id."""
+from pathlib import Path
+from uuid import uuid4
+import os
+import tempfile
+import unittest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from patchbeacon.api import create_app
+from patchbeacon.api_auth import create_user, digest
+from patchbeacon.database import make_engine
+
+@unittest.skipUnless(os.environ.get("PATCHBEACON_TEST_DATABASE_URL"),"Requires PostgreSQL")
+class APITests(unittest.TestCase):
+    def setUp(self):
+        self.engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        self.root=tempfile.TemporaryDirectory()
+        path=Path(self.root.name)
+        (path/"key").write_text("test-only")
+        (path/"key").chmod(0o600)
+        (path/"known").write_text("test-only")
+        (path/"link").symlink_to("/etc/passwd")
+        self.name="api-"+uuid4().hex[:12]
+        self.admin=self.name+"-admin"
+        self.operator=self.name+"-operator"
+        self.viewer=self.name+"-viewer"
+        self.host=self.name+"-host"
+        self.password="test-only-strong-password"
+        create_user(self.engine,self.admin,self.password,"admin",bootstrap=True)
+        self.client=TestClient(create_app(self.engine,ssh_root=path,policy_root=path))
+        self.client.__enter__()
+        self.base="/api/v1"
+        self.a=self.login(self.admin)
+        for name,role in ((self.operator,"operator"),(self.viewer,"viewer")):
+            r=self.client.post(self.base+"/users",json=dict(username=name,password=self.password,role=role),headers=self.a)
+            self.assertEqual(r.status_code,201,r.text)
+        self.o=self.login(self.operator)
+        self.v=self.login(self.viewer)
+
+    def tearDown(self):
+        self.client.__exit__(None,None,None)
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM managed_hosts WHERE host_key=:h"),{"h":self.host})
+                conn.execute(text("DELETE FROM api_users WHERE username LIKE :p"),{"p":self.name+"%"})
+                conn.execute(text("DELETE FROM api_audit WHERE actor LIKE :p OR target LIKE :p"),{"p":self.name+"%"})
+                conn.execute(text("DELETE FROM api_login_limits WHERE bucket='global' OR bucket LIKE :p"),{"p":"user:"+self.name+"%"})
+        finally:
+            self.engine.dispose()
+            self.root.cleanup()
+
+    def login(self,name,password=None):
+        r=self.client.post(self.base+"/auth/login",json=dict(username=name,password=password or self.password))
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(r.headers["cache-control"],"no-store")
+        return {"Authorization":"Bearer "+r.json()["access_token"]}
+
+    def add_host(self):
+        body=dict(hostname="lab.example",username="monitor",identity_file="key",known_hosts="known",
+                  cache_only=True,scan_timeout_seconds=120)
+        endpoint=self.base+"/hosts/"+self.host
+        self.assertEqual(self.client.post(endpoint,json=body,headers=self.o).status_code,403)
+        self.assertEqual(self.client.post(endpoint,json=dict(body,identity_file="../key"),headers=self.a).status_code,400)
+        self.assertEqual(self.client.post(endpoint,json=dict(body,identity_file="link"),headers=self.a).status_code,400)
+        self.assertEqual(self.client.post(endpoint,json=body,headers=self.a).status_code,201)
+        return endpoint
+
+    def test_role_matrix_queue_and_history(self):
+        self.assertEqual(self.client.get(self.base+"/hosts").status_code,401)
+        self.assertEqual(self.client.get(self.base+"/users",headers=self.v).status_code,403)
+        endpoint=self.add_host()
+        rows=self.client.get(self.base+"/hosts",headers=self.v).json()
+        row=next(r for r in rows if r["host_key"]==self.host)
+        self.assertEqual(row["scan_timeout_seconds"],120)
+        self.assertNotIn("identity_file",row)
+        self.assertEqual(self.client.post(endpoint+"/scan",headers=self.v).status_code,403)
+        for _ in range(2):
+            self.assertEqual(self.client.post(endpoint+"/scan",headers=self.o).status_code,202)
+        with self.engine.connect() as conn:
+            self.assertTrue(conn.execute(text("SELECT scan_requested FROM managed_hosts WHERE host_key=:h"),
+                {"h":self.host}).scalar_one())
+        self.assertEqual(self.client.patch(endpoint+"/state",json={"enabled":False},headers=self.o).status_code,403)
+        self.assertEqual(self.client.patch(endpoint+"/state",json={"enabled":False},headers=self.a).status_code,200)
+        self.assertEqual(self.client.post(endpoint+"/scan",headers=self.o).status_code,409)
+        self.assertEqual(self.client.get(endpoint+"/history",headers=self.v).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/assessments/999999999",headers=self.v).status_code,404)
+        self.assertEqual(self.client.get(self.base+"/openapi.json",headers=self.v).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/audit",headers=self.v).status_code,403)
+        audit=self.client.get(self.base+"/audit",headers=self.a).json()
+        self.assertTrue(any(r["action"]=="host.scan.request" for r in audit))
+        self.assertNotIn(self.password,repr(audit))
+
+    def test_session_hash_revocation_expiry_and_last_admin(self):
+        token=self.v["Authorization"].split()[1]
+        with self.engine.connect() as conn:
+            row=conn.execute(text("SELECT token_hash FROM api_sessions WHERE username=:u"),{"u":self.viewer}).scalar_one()
+            self.assertEqual(row,digest(token))
+            stored=conn.execute(text("SELECT password_hash FROM api_users WHERE username=:u"),{"u":self.viewer}).scalar_one()
+            self.assertTrue(stored.startswith("$argon2id$"))
+            self.assertNotIn(self.password,stored)
+        self.assertEqual(self.client.patch(self.base+"/users/"+self.admin,json={"role":"viewer"},headers=self.a).status_code,409)
+        self.assertEqual(self.client.patch(self.base+"/users/"+self.viewer,json={"role":"operator"},headers=self.a).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=self.v).status_code,401)
+        fresh=self.login(self.viewer)
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=fresh).json()["role"],"operator")
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE api_sessions SET expires_at=now()-interval '1 second' WHERE username=:u"),{"u":self.viewer})
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=fresh).status_code,401)
+        self.assertEqual(self.client.post(self.base+"/auth/logout",headers=self.o).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=self.o).status_code,401)
+        self.assertEqual(self.client.post(self.base+"/auth/password",headers=self.a,
+            json=dict(old_password=self.password,new_password="new-test-password-only")).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=self.a).status_code,401)
+        self.login(self.admin,"new-test-password-only")
+
+    def test_validation_and_login_limit(self):
+        for i in range(5):
+            r=self.client.post(self.base+"/auth/login",json=dict(username=self.viewer,password="wrong-password"))
+            self.assertEqual(r.status_code,401)
+        r=self.client.post(self.base+"/auth/login",json=dict(username=self.viewer,password=self.password))
+        self.assertEqual(r.status_code,401)
+        r=self.client.post(self.base+"/auth/login",json=dict(username=self.viewer,password="do-not-echo",unexpected=True))
+        self.assertEqual(r.status_code,422)
+        self.assertNotIn("do-not-echo",r.text)
+        self.assertEqual(self.client.post(self.base+"/auth/login",content=b"x"*33000).status_code,413)
+        self.assertEqual(self.client.get(self.base+"/health").status_code,200)
