@@ -1,0 +1,65 @@
+# Managed hosts and assessment history
+
+[Deutsch](../de/managed-hosts.md)
+
+Requires migration 0010 and the latest backend. Host identifiers are stable logical identities. Use a new identifier for a different machine; explicit replacement of configuration retains history.
+
+## Register a host
+
+Provision a dedicated non-root SSH account on the target, grant only the read access required by the package queries, and install the collector's public key in its authorized_keys. Independently verify the target's SSH host key before placing it in known_hosts. Do not use root, password authentication, agent forwarding or automatic host-key acceptance.
+
+On the collector, store the SSH private key with mode 0600 owned by patchbeacon and a trusted known_hosts file readable by patchbeacon. Use absolute paths under /etc/patchbeacon/ssh (not /home, which the systemd unit protects). Database records contain local paths, not key bytes. Restrict write access to the host configuration database and key/policy directories to trusted administrators; these CLI operations are privileged administration, not an unrestricted API.
+
+```bash
+sudo -u patchbeacon /opt/patchbeacon/.venv/bin/python -m patchbeacon host-add \
+  --host-key server-01 --host server01.example.internal --user monitor \
+  --identity-file /etc/patchbeacon/ssh/server-01.key \
+  --known-hosts /etc/patchbeacon/ssh/known_hosts \
+  --interval-minutes 30
+```
+
+The port defaults to 22; the interval defaults to 30 minutes (5–10080 allowed). A newly registered host is due immediately. Optional flags: --port, --cache-only, --live-policy (absolute local trust policy path), --verify-installed LIMIT (1–1000), and --upstream-release (an explicit supported Debian reference for Kali). Live verification is enabled by default, using the existing approved repository trust policies. No installed-file audit is performed unless enabled. See [repository trust](repository-trust.md).
+
+To replace settings, repeat host-add with --replace and the complete intended configuration; unspecified optional fields return to their defaults. This does not change the enabled flag. Use the same host key only for the same logical machine.
+
+## Run scans
+
+All examples below are subcommands of the same installed Python CLI, using its configured database URL and service identity.
+
+```text
+host-list
+scan-managed --host-key server-01
+scan-managed --limit 10
+host-disable --host-key server-01
+host-enable --host-key server-01
+```
+
+A manual managed scan can intentionally scan a disabled host; only the automatic scheduler respects the enabled flag. Re-enabling marks the host due immediately. Existing ad-hoc scan-host remains available and does not participate in the managed scheduler lock.
+
+Install and enable the new timer after migrating the database:
+
+```bash
+sudo install -m 0644 /opt/patchbeacon/deploy/systemd/patchbeacon-host-scan.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now patchbeacon-host-scan.timer
+sudo systemctl list-timers patchbeacon-host-scan.timer
+sudo journalctl -u patchbeacon-host-scan.service
+```
+
+The timer checks every minute. A run processes up to ten due hosts sequentially, ordered by next due time. The next interval starts when a scan finishes; an unsuccessful scan retries after five minutes. A PostgreSQL session advisory lock serializes managed scans and registry changes; busy scheduled invocations skip without running. A process interrupted during a scan leaves a RUNNING record, which the next lock-owning scheduler marks ABANDONED and makes due again. No database transaction is held during SSH/network access. The service has a 45-minute overall timeout. Long scans and large fleets can delay subsequent hosts; parallel workers and per-host hard deadlines are not implemented. Do not run ad-hoc scan-host concurrently for the same host if duplicate snapshots are undesirable.
+
+## Historical findings
+
+```text
+host-history --host-key server-01
+assessment-show --assessment-id 1
+assessment-show --assessment-id 1 --status VULNERABLE
+host-cve-history --host-key server-01 --cve CVE-2025-1234
+assess-host --snapshot-id 1 --store
+```
+
+All managed scans automatically store assessment observations. An existing snapshot can be reassessed against current data and optionally stored with --store; it creates a new assessment, never replaces earlier results. Optional verified evidence for a particular snapshot may be supplied to assess-host with --evidence-file. Do not reuse stale proof blindly for a newer snapshot.
+
+Migration 0010 adds managed_hosts, host_scan_runs, host_assessments and host_assessment_findings. Assessments retain exact rule data, vendor feed snapshot IDs/digests and check timestamps, CSAF revision references, installed package/version/architecture, repository evidence and status counts. Reads use a consistent PostgreSQL snapshot; history inserts and completion of a managed scan are committed together. Inventory snapshots are linked to scan attempts atomically and retained if subsequent assessment fails. Findings are indexed by CVE and status. Query pagination is supported. Assessment history is append-only through the application; database administrators retain normal database privileges. No automatic history deletion is configured.
+
+Scan statuses: RUNNING, COMPLETED, PARTIAL, FAILED and ABANDONED. COMPLETED indicates successful processing with no detected coverage issue, not absence of vulnerabilities. PARTIAL includes missing/recently unchecked expected feeds, unresolved UNKNOWN findings or repository observation issues. The counts are individual vendor-rule observations, not unique vulnerabilities. An unmatched package or NOT_OBSERVED CVE is not proof of remediation. Scheduled scans do not invent package provenance or product-stream evidence, so many results can remain UNKNOWN even when a candidate version is verified. Full historical distro coverage, kernel/livepatch analysis, conflicting-source reconciliation, alerts and the web interface remain separate work.
