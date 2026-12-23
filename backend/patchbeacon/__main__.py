@@ -12,6 +12,7 @@ from .osv_sources import OSV_SOURCES
 from .fedora_sources import synchronize_fedora
 from .ssh_inventory import SSHTarget, collect
 from .repository_intelligence import load_report
+from .repository_live import collect_live
 from .release_policy import supported_release
 
 def main():
@@ -34,6 +35,9 @@ def main():
     scan.add_argument("--port", type=int, default=22)
     scan.add_argument("--identity-file", type=Path, required=True)
     scan.add_argument("--known-hosts", type=Path, required=True)
+    live = scan.add_mutually_exclusive_group()
+    live.add_argument("--live-policy", type=Path, help="Local approved repository trust policy")
+    live.add_argument("--cache-only", action="store_true", help="Disable live repository requests for this scan")
     scan.add_argument("--host-key", required=True, help="Stable local identifier for this managed host")
     assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
     assess.add_argument("--snapshot-id", type=int, required=True)
@@ -81,6 +85,12 @@ def main():
             return 0
         target = SSHTarget(args.host, args.user, args.known_hosts, args.identity_file, args.port)
         inventory = collect(target)
+        default_policy = Path('/etc/patchbeacon/repository-trust.toml')
+        policy = args.live_policy or (default_policy if default_policy.is_file() else None)
+        if policy is not None and not args.cache_only:
+            collect_live(inventory.distro, inventory.packages, inventory.repository_report, policy,
+                         architecture=inventory.architecture, timeout=settings.timeout_seconds,
+                         rate=settings.requests_per_second)
         engine = make_engine(settings.database_url)
         try:
             snapshot_id = save_inventory(engine, args.host_key, inventory)
