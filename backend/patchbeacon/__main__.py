@@ -1,11 +1,13 @@
 """PatchBeacon command-line entry point."""
 import argparse
 import logging
+import json
 from pathlib import Path
 from .config import load_settings
 from .sync import synchronize
 from .database import make_engine
 from .linux_storage import synchronize_linux, save_inventory
+from .linux_assessment import assess_snapshot
 from .ssh_inventory import SSHTarget, collect
 
 def main():
@@ -21,6 +23,9 @@ def main():
     scan.add_argument("--identity-file", type=Path, required=True)
     scan.add_argument("--known-hosts", type=Path, required=True)
     scan.add_argument("--host-key", required=True, help="Stable local identifier for this managed host")
+    assess = commands.add_parser("assess-host", help="Match a stored inventory against Linux vendor rules")
+    assess.add_argument("--snapshot-id", type=int, required=True)
+    assess.add_argument("--evidence-file", type=Path, help="Optional verified per-package provenance and candidate evidence (JSON)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -30,6 +35,16 @@ def main():
             return 1 if synchronize(settings).errors else 0
         if args.command == "sync-linux":
             return 1 if synchronize_linux(settings) else 0
+        if args.command == "assess-host":
+            evidence = json.loads(args.evidence_file.read_text()) if args.evidence_file else {}
+            if not isinstance(evidence, dict):
+                raise ValueError("Evidence must be a JSON object")
+            engine = make_engine(settings.database_url)
+            try:
+                print(json.dumps(assess_snapshot(engine, args.snapshot_id, evidence), indent=2))
+            finally:
+                engine.dispose()
+            return 0
         target = SSHTarget(args.host, args.user, args.known_hosts, args.identity_file, args.port)
         inventory = collect(target)
         engine = make_engine(settings.database_url)
