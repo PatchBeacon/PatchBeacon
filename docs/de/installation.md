@@ -74,3 +74,7 @@ Unit-Tests im Verzeichnis backend mit der virtuellen Umgebung ausführen:
 ```
 
 Der Persistenz-Integrationstest benötigt PATCHBEACON_TEST_DATABASE_URL mit einer separaten, migrierten PostgreSQL-Testdatenbank, niemals die Produktionsdatenbank.
+
+## Bestehendes Backend aktualisieren
+
+Stoppe den Timer und lasse einen aktiven Import vor der Aktualisierung fertiglaufen. Sichere PostgreSQL und die geschützte Konfiguration. Lade den neuen Code, installiere das Backend erneut in der virtuellen Umgebung und führe alembic upgrade head als Dienstbenutzer mit der konfigurierten Datenbankverbindung aus. Die Migrationen 0004/0005 werten vorhandene Revisionen nachträglich aus und können bei großen Datenbanken länger dauern. Eine laufende Datenbank ist erforderlich. Aktiviere den Timer erst nach erfolgreicher Migration wieder. Starte weder einen alten Collector gegen das neue Schema noch einen neuen Collector vor Abschluss der Migration.
