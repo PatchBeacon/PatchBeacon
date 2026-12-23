@@ -4,6 +4,7 @@
 # The same policy is reused automatically for subsequent scans.
 max_artifacts = 20
 builtin_docker = true
+builtin_distribution = true
 
 # [[repositories]]
 # distribution = "debian"
