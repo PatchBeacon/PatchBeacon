@@ -5,7 +5,7 @@ from .package_matching import Rule
 
 DEBIAN_URL = "https://security-tracker.debian.org/tracker/data/json"
 ARCH_URL = "https://security.archlinux.org/json"
-DEBIAN_RELEASES = {"jessie": "8", "stretch": "9", "buster": "10",
+DEBIAN_RELEASES = {"wheezy": "7", "jessie": "8", "stretch": "9", "buster": "10",
                    "bullseye": "11", "bookworm": "12", "trixie": "13",
                    "forky": "forky", "sid": "sid"}
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
