@@ -286,7 +286,7 @@ PidFile "/run/patchbeacon-web/apache.pid"
 ServerName localhost
 User www-data
 Group www-data
-ErrorLog /dev/stderr
+ErrorLog /var/log/patchbeacon-web/error.log
 LogLevel warn
 ServerTokens Prod
 ServerSignature Off
@@ -324,12 +324,12 @@ restore_site(){
     rm -f "$old"
 }
 install -d -m 0755 /run/patchbeacon-web
+install -d -m 0750 -o root -g root /var/log/patchbeacon-web
 if ! /usr/sbin/apache2 -f "$SITE" -t; then restore_site; die "Apache configuration invalid; previous config restored."; fi
 if ! systemctl enable --now patchbeacon-web.service; then
     restore_site
     die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
 fi
-rm -f "$old"
 # Verify TLS; never disable certificate checks.
 curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:127.0.0.1" -fsS --max-time 10)
 if [[ $CERT == "$CONF/tls/server.crt" ]]; then curl_args+=(--cacert "$CERT"); fi
@@ -337,9 +337,14 @@ for i in {1..20}; do
     if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
     sleep 1
 done
-curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null
-page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/")
-[[ $page == *PatchBeacon* ]] || die "Web frontend did not return expected page."
+if ! curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null ||
+   ! page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/") || [[ $page != *PatchBeacon* ]]; then
+    systemctl stop patchbeacon-web.service || true
+    restore_site
+    if ((had_site)); then systemctl start patchbeacon-web.service || true; fi
+    die "Web health check failed. Inspect /var/log/patchbeacon-web/error.log and journalctl -u patchbeacon-web."
+fi
+rm -f "$old"
 log "Enabling scheduled monitoring and notification services"
 for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
     systemctl enable --now "$timer"
