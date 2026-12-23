@@ -12,6 +12,13 @@ import subprocess
 import tempfile
 import unittest
 import httpx
+import socket
+import ssl
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from patchbeacon.internal_transport import private_networks
 from patchbeacon.repository_trust import KeyVerifier, checked_digest, relative_url
 from patchbeacon.repository_live import apt_index, verify_artifact, collect_live, pacman_index
 from patchbeacon.trust_catalog import docker_policy
@@ -182,6 +189,102 @@ class TrustTests(unittest.TestCase):
             client_factory=lambda *_:Client({}),internal_factory=lambda *_:Client({}))
         self.assertFalse(denied.candidates)
         self.assertEqual(denied.repositories[0]["live_index_status"],"POLICY_HOST_SCOPE_MISMATCH")
+
+    def test_real_private_signed_repository_with_mtls_and_bearer(self):
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            try:
+                sock.connect(("192.0.2.1",9))
+                address=sock.getsockname()[0]
+            except OSError:
+                self.skipTest("No private network interface")
+        try:
+            private_networks([address+"/32"])
+        except ValueError:
+            self.skipTest("No RFC1918 network interface")
+        _,_,policy,resources=self.fixture()
+        payloads={"/repo"+urlsplit(url).path:data for url,data in resources.items()}
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            def openssl(*args):
+                subprocess.run(["openssl",*args],cwd=root,check=True,capture_output=True,timeout=30)
+            openssl("req","-x509","-newkey","rsa:2048","-nodes","-keyout","ca.key","-out","ca.crt",
+                    "-days","1","-subj","/CN=PatchBeacon Test CA","-addext","basicConstraints=critical,CA:TRUE")
+            for name,eku in (("repo","serverAuth"),("client","clientAuth")):
+                openssl("req","-newkey","rsa:2048","-nodes","-keyout",name+".key","-out",name+".csr",
+                        "-subj","/CN="+name+".test")
+                (root/"ext").write_text("extendedKeyUsage="+eku+"\nsubjectAltName=DNS:"+name+".test\n")
+                openssl("x509","-req","-in",name+".csr","-CA","ca.crt","-CAkey","ca.key",
+                        "-CAcreateserial","-out",name+".crt","-days","1","-extfile","ext")
+            (root/"client.key").chmod(0o600)
+            token=root/"token"
+            token.write_text("test-only-bearer\n")
+            token.chmod(0o600)
+            seen=[]
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self,*args):
+                    pass
+                def do_GET(self):
+                    if not self.connection.getpeercert() or self.headers.get("Authorization")!="Bearer test-only-bearer":
+                        self.send_error(401)
+                        return
+                    if self.path not in payloads:
+                        self.send_error(404)
+                        return
+                    seen.append(self.path)
+                    data=payloads[self.path]
+                    self.send_response(200)
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+            server=ThreadingHTTPServer((address,0),Handler)
+            ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(root/"repo.crt",root/"repo.key")
+            ctx.load_verify_locations(root/"ca.crt")
+            ctx.verify_mode=ssl.CERT_REQUIRED
+            server.socket=ctx.wrap_socket(server.socket,server_side=True)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            base=f"https://repo.test:{server.server_port}/repo"
+            repo=next(apt_sources("deb "+base+" bookworm main"))
+            policy.update(base_url=base,match_url=base,repository_id=repo["id"],
+                allowed_cidrs=[address+"/32"],ca_file=str(root/"ca.crt"),
+                auth="bearer",token_file=str(token),client_cert=str(root/"client.crt"),
+                client_key=str(root/"client.key"))
+            path=root/"policy.toml"
+            def write_policy():
+                path.write_text("max_artifacts = 1\n[[internal_repositories]]\n"+"\n".join(
+                    f"{k} = {repr(v)}" for k,v in policy.items())+"\n")
+            write_policy()
+            distro=detect_distribution("ID=debian\nVERSION_ID=12")
+            pkg=Package("libexample","1.0-1","amd64","example","1.0-1")
+            original=socket.getaddrinfo
+            def resolve(host,*args,**kwargs):
+                return original(address if host=="repo.test" else host,*args,**kwargs)
+            try:
+                with patch("patchbeacon.internal_transport.socket.getaddrinfo",side_effect=resolve):
+                    report=RepositoryReport(repositories=[dict(repo)])
+                    collect_live(distro,[pkg],report,path,architecture="x86_64",rate=20)
+                    self.assertEqual(report.candidates[0]["artifact_status"],"VERIFIED",report.issues)
+                    self.assertEqual(len(seen),3)
+                    self.assertNotIn("test-only-bearer",repr(report))
+                    token.write_text("wrong-token")
+                    denied=RepositoryReport(repositories=[dict(repo)])
+                    collect_live(distro,[pkg],denied,path,architecture="x86_64",rate=20)
+                    self.assertFalse(denied.candidates)
+                    self.assertEqual(denied.repositories[0]["live_index_status"],"FAILED_OR_UNVERIFIED")
+                    token.write_text("test-only-bearer")
+                    policy.pop("client_cert")
+                    policy.pop("client_key")
+                    write_policy()
+                    denied=RepositoryReport(repositories=[dict(repo)])
+                    collect_live(distro,[pkg],denied,path,architecture="x86_64",rate=20)
+                    self.assertFalse(denied.candidates)
+                    self.assertEqual(len(seen),3)
+                print("PRIVATE_SIGNED_REPO_MTLS_BEARER_OK",flush=True)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
 
     def test_expired_index(self):
         now,repo,policy,resources=self.fixture(age=10)
