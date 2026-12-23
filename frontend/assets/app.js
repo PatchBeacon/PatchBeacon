@@ -24,13 +24,13 @@ function signedOut(message=""){
 setExpiryHandler(()=>signedOut(t("session_expired")));
 
 function nav(){
-  $("nav").replaceChildren(...NAV.filter(n=>!n[2]||admin()).map(([page,icon])=>
+  $("nav").replaceChildren(...NAV.filter(n=>(!state.user.must_change_password||n[0]==="account")&&(!n[2]||admin())).map(([page,icon])=>
     el("button",{type:"button","aria-current":(page===state.page||(page==="hosts"&&state.page==="host"))?"page":null,
       onclick:()=>go(page)},el("span",{class:"nav-icon","aria-hidden":"true"},icon),t(page))));
 }
 function go(page,params={}){
   if(!state.token)return;
-  state.page=page;state.params={...params};closeModal();notify("");render();
+  state.page=state.user.must_change_password?"account":page;state.params={...params};closeModal();notify("");render();
 }
 async function render(){
   if(!state.token)return;
@@ -281,7 +281,7 @@ async function notifications(params){
 const roles=["admin","operator","viewer"].map(x=>[x,x]);
 function userForm(user=null){
   showModal(user?"edit_user":"add_user",formBox([
-    field("username","username",user?.username,{required:true,readOnly:Boolean(user),maxlength:64,pattern:"[a-z0-9][a-z0-9_.\\-]{0,63}"}),
+    field("username","username",user?.username,{required:true,readOnly:Boolean(user),maxlength:64,pattern:"[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}"}),
     field("role","role",user?.role||"viewer",{options:roles}),
     field("password",user?"optional_password":"password","",{type:"password",autocomplete:"new-password",required:!user,minlength:12,maxlength:256,wide:true}),
     user?field("enabled","enabled",user.enabled,{type:"checkbox"}):null
@@ -307,7 +307,7 @@ async function audit(params){
   pager(content,offset,LIMIT,rows.length,o=>go("audit",{offset:o}));return content;
 }
 async function account(){
-  return panel("account",kv([["username",state.user.username],["role",t(state.user.role)]]),
+  return panel("account",state.user.must_change_password?el("p",{class:"notice warning"},t("initial_password")):null,kv([["username",state.user.username],["role",t(state.user.role)]]),
     formBox([field("old_password","old_password","",{type:"password",required:true,autocomplete:"current-password",maxlength:256}),
       field("new_password","new_password","",{type:"password",required:true,minlength:12,maxlength:256,autocomplete:"new-password"})],
       async f=>{await api("/auth/password",{method:"POST",body:{old_password:val(f,"old_password"),new_password:val(f,"new_password")}});
