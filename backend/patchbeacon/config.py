@@ -10,6 +10,7 @@ class Settings:
     provider_metadata_url: str
     aggregator_url: str
     timeout_seconds: float = 60.0
+    requests_per_second: float = 5.0
 
 def load_settings(path: str | None = None) -> Settings:
     config_path = Path(path or os.environ.get("PATCHBEACON_CONFIG", "/etc/patchbeacon/config.toml"))
@@ -22,9 +23,13 @@ def load_settings(path: str | None = None) -> Settings:
     timeout = float(csaf.get("timeout_seconds", 60))
     if not 0 < timeout <= 600:
         raise ValueError("HTTP timeout must be between 0 and 600 seconds")
+    rate = float(csaf.get("requests_per_second", 5))
+    if not 0 < rate <= 20:
+        raise ValueError("HTTP request rate must be between 0 and 20 per second")
     return Settings(
         database_url=database_url,
         provider_metadata_url=csaf["provider_metadata_url"],
         aggregator_url=csaf["aggregator_url"],
         timeout_seconds=timeout,
+        requests_per_second=rate,
     )
