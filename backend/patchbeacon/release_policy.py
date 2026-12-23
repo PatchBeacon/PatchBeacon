@@ -6,7 +6,7 @@ DEBIAN = {"10", "11", "12", "13"}
 FEDORA = {str(n) for n in range(28, 46)}
 LEAP = {f"15.{n}" for n in range(7)} | {"16.0", "16.1"}
 SLES = {"15", "16"} | {f"15.{n}" for n in range(8)} | {"16.0", "16.1"}
-RPM = {"rhel": {8: (0,10), 9: (0,9), 10: (0,3)},
+RPM = {"rhel": {7: (0,9), 8: (0,10), 9: (0,9), 10: (0,3)},
        "rocky": {8: (4,10), 9: (0,9), 10: (0,3)},
        "almalinux": {8: (3,10), 9: (0,9), 10: (0,3)}}
 
@@ -14,7 +14,7 @@ def supported_release(distribution, release, *, variant="", version_id=""):
     if release == "rolling":
         if distribution not in ("arch", "manjaro", "kali", "opensuse"):
             return False
-        if distribution == "opensuse" and variant not in ("opensuse-tumbleweed", "opensuse-slowroll"):
+        if distribution == "opensuse" and variant not in ("", "opensuse-tumbleweed", "opensuse-slowroll"):
             return False
         # A rolling release has no reliable installation date in os-release.
         # Reject explicit date-based pre-2018 snapshots and older Manjaro series.
