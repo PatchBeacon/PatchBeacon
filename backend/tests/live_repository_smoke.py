@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
-from patchbeacon.repository_live import apt_index, rpm_index, verify_artifact
+from patchbeacon.repository_live import apt_index, rpm_index, pacman_index, verify_artifact
 from patchbeacon.repository_trust import KeyVerifier
 from patchbeacon.transport import PublicClient
 
@@ -44,6 +44,23 @@ def rpm_smoke():
                   f"bytes={info['size']} pinned_key={DOCKER_RPM_PIN} "
                   f"signed_index={info['metadata_signed']}",flush=True)
 
+def pacman_smoke():
+    # Fingerprint from https://archlinux.org/people/developers/#eworm
+    # Deliberately approve one packager for this smoke test, not all Arch keys.
+    pin="02FD1C7A934E614545849F19A6234074498E9CEE"
+    base="https://geo.mirror.pkgbuild.com/core/os/x86_64/"
+    with tempfile.TemporaryDirectory() as temp, PublicClient(60,5) as client:
+        key=Path(temp)/"arch-packager.asc"
+        key.write_bytes(client.get("https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x"+pin,max_bytes=2*1024*1024).content)
+        policy=dict(base_url=base,repository_id="core")
+        with KeyVerifier(key,[pin]) as verifier:
+            row,info=next((r,i) for r,i in pacman_index(client,policy,verifier,datetime.now(timezone.utc))
+                          if r["name"]=="archlinux-keyring")
+            status,pins=verify_artifact(client,policy,verifier,row,info,"pacman")
+            assert status=="VERIFIED" and pin in pins
+            print(f"LIVE_ARCH_OK package={row['name']} version={row['version']} bytes={info['size']} signer={pin}",flush=True)
+
 if __name__=="__main__":
     main()
     rpm_smoke()
+    pacman_smoke()
