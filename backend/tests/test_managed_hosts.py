@@ -179,6 +179,31 @@ class ManagedTests(unittest.TestCase):
             pass
         self.assertEqual(scan_hosts(self.engine,settings,collector=self.collector),[])
 
+    def test_timeout_terminates_lingering_database_session(self):
+        settings=Settings(os.environ["PATCHBEACON_TEST_DATABASE_URL"],"https://example.org/a","https://example.org/b")
+        marker=Path(self.temp.name)/"db-locked"
+        import json
+        real=run_with_deadline
+        code="""import json,sys,psycopg
+from pathlib import Path
+d=json.load(sys.stdin)
+url=d["settings"]["database_url"].replace("postgresql+psycopg://","postgresql://",1)
+with psycopg.connect(url,application_name="patchbeacon-scan-"+str(d["run_id"])) as conn:
+    conn.execute("SELECT id FROM host_scan_runs WHERE id=%s FOR UPDATE",(d["run_id"],))
+    Path(sys.argv[1]).touch()
+    conn.execute("SELECT pg_sleep(30)")
+"""
+        def launch(argv,payload,timeout):
+            return real([sys.executable,"-c",code,str(marker)],payload,2)
+        with patch("patchbeacon.managed_hosts.run_with_deadline",side_effect=launch):
+            result=scan_hosts(self.engine,settings,host_key=self.name)[0]
+        self.assertTrue(marker.exists(),"Worker must hold the row lock before timeout")
+        self.assertEqual(result["error_code"],"host_timeout")
+        with self.engine.connect() as conn:
+            active=conn.execute(text("SELECT count(*) FROM pg_stat_activity WHERE application_name=:a"),
+                {"a":"patchbeacon-scan-"+str(result["run_id"])}).scalar_one()
+        self.assertEqual(active,0)
+
     def test_schedule_history_and_disable(self):
         self.assertEqual(list_hosts(self.engine)[0]["interval_minutes"],30)
         with self.assertRaises(ValueError):
