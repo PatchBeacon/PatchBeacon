@@ -87,7 +87,7 @@ def main():
         inventory = collect(target)
         default_policy = Path('/etc/patchbeacon/repository-trust.toml')
         policy = args.live_policy or (default_policy if default_policy.is_file() else None)
-        if policy is not None and not args.cache_only:
+        if not args.cache_only:
             collect_live(inventory.distro, inventory.packages, inventory.repository_report, policy,
                          architecture=inventory.architecture, timeout=settings.timeout_seconds,
                          rate=settings.requests_per_second)
