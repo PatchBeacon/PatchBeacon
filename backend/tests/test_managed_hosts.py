@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,7 +14,7 @@ import httpx
 from sqlalchemy import text
 from patchbeacon.database import make_engine
 from patchbeacon.managed_hosts import (HostConfig, register_host, set_enabled, list_hosts,
-    scan_hosts, scheduler_lock, SchedulerBusy, claim, scan_status)
+    scan_hosts, scheduler_lock, SchedulerBusy, claim, scan_status, host_lock_id)
 from patchbeacon.assessment_history import history, assessment_details, assess_and_store, cve_history
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.ssh_inventory import Inventory
@@ -69,11 +71,19 @@ class ManagedTests(unittest.TestCase):
         self.inventory=Inventory(detect_distribution("ID=debian\nVERSION_ID=12"),"x86_64","6.1",
             [Package(self.name,"1.0-1","amd64",self.name,"1.0-1")],RepositoryReport())
         register_host(self.engine,self.host)
+        self.other=None
 
     def tearDown(self):
         try:
             with self.engine.begin() as conn:
-                params={"host":self.name}
+                for host_key in [self.name]+([self.other] if self.other else []):
+                    self.cleanup_host(conn,host_key)
+        finally:
+            self.engine.dispose()
+            self.temp.cleanup()
+
+    def cleanup_host(self,conn,host_key):
+                params={"host":host_key}
                 conn.execute(text("""DELETE FROM host_assessment_findings WHERE assessment_id IN
                     (SELECT id FROM host_assessments WHERE host_key=:host)"""),params)
                 conn.execute(text("DELETE FROM host_assessments WHERE host_key=:host"),params)
@@ -84,9 +94,6 @@ class ManagedTests(unittest.TestCase):
                 conn.execute(text("DELETE FROM managed_hosts WHERE host_key=:host"),params)
                 for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
                     conn.execute(text(f"DELETE FROM {table} WHERE source=:host"),params)
-        finally:
-            self.engine.dispose()
-            self.temp.cleanup()
 
     def collector(self,host,settings):
         self.assertEqual(host.host_key,self.name)
@@ -95,6 +102,34 @@ class ManagedTests(unittest.TestCase):
     def due(self):
         with self.engine.begin() as conn:
             conn.execute(text("UPDATE managed_hosts SET next_scan_at=now() WHERE host_key=:host"),{"host":self.name})
+
+    def test_parallel_workers_and_host_lock_isolation(self):
+        self.other=self.name+"-2"
+        register_host(self.engine,replace(self.host,host_key=self.other))
+        barrier=Barrier(2)
+        release=Event()
+        entered=Event()
+        def collector(host,settings):
+            barrier.wait(timeout=15)
+            entered.set()
+            if not release.wait(15):
+                raise RuntimeError("test timed out")
+            return self.inventory
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(scan_hosts,self.engine,self.settings,workers=2,collector=collector)
+            try:
+                self.assertTrue(entered.wait(15),"Two host workers must overlap")
+                with self.assertRaises(SchedulerBusy):
+                    scan_hosts(self.engine,self.settings,host_key=self.name,collector=self.collector)
+                with self.assertRaises(SchedulerBusy):
+                    set_enabled(self.engine,self.other,False)
+            finally:
+                release.set()
+            result=future.result(timeout=30)
+        self.assertEqual(len(result),2)
+        self.assertTrue(all(r["status"]=="PARTIAL" for r in result))
+        self.assertEqual(len(history(self.engine,self.name)["scan_runs"]),1)
+        self.assertEqual(len(history(self.engine,self.other)["scan_runs"]),1)
 
     def test_schedule_history_and_disable(self):
         self.assertEqual(list_hosts(self.engine)[0]["interval_minutes"],30)
