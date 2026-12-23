@@ -1,0 +1,31 @@
+[Unit]
+Description=PatchBeacon local REST API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=patchbeacon
+Group=patchbeacon
+WorkingDirectory=/opt/patchbeacon/backend
+Environment=PATCHBEACON_CONFIG=/etc/patchbeacon/config.toml
+EnvironmentFile=-/etc/patchbeacon/database.env
+ExecStart=/opt/patchbeacon/.venv/bin/uvicorn patchbeacon.api:create_app --factory --host 127.0.0.1 --port 8765 --no-proxy-headers --no-access-log --limit-concurrency 32
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
