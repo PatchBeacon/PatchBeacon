@@ -2,7 +2,7 @@
 from alembic import context
 from patchbeacon.config import load_settings
 from patchbeacon.database import Base, make_engine
-from patchbeacon import normalization_v1  # Register projection tables.
+from patchbeacon import normalization_v1, product_identifiers  # Register projection tables.
 
 settings = load_settings()
 if context.is_offline_mode():
