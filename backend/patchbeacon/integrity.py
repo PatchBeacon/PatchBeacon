@@ -64,7 +64,7 @@ class ProviderIntegrity:
             listing = self.gpg("--with-colons", "--import-options", "show-only", "--dry-run", "--import", data=key)
             primaries = []
             expect_primary = False
-            for line in listing.decode("utf-8").splitlines():
+            for line in listing.decode("utf-8", errors="replace").splitlines():
                 fields = line.split(":")
                 if fields[0] == "pub":
                     expect_primary = True
@@ -106,8 +106,8 @@ class ProviderIntegrity:
         document.write_bytes(payload)
         detached.write_bytes(signature)
         output = self.gpg("--status-fd", "1", "--verify", str(detached), str(document))
-        valid = [line.split() for line in output.decode("utf-8").splitlines()
-                 if line.startswith("[GNUPG:] VALIDSIG ")]
+        valid = [line.decode("ascii").split() for line in output.splitlines()
+                 if line.startswith(b"[GNUPG:] VALIDSIG ")]
         for parts in valid:
             if parts[2] in self.fingerprints or parts[-1] in self.fingerprints:
                 evidence.update(signature_bytes=signature, signing_fingerprint=parts[2],
