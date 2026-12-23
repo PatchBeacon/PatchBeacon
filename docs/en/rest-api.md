@@ -2,7 +2,7 @@
 
 [Deutsch](../de/rest-api.md)
 
-The versioned API uses FastAPI and Uvicorn, with PostgreSQL-backed local accounts and revocable opaque bearer sessions. It requires schema migration 0012 and the latest backend. The API does not expose a public registration endpoint or a default account.
+The versioned API uses FastAPI and Uvicorn, with PostgreSQL-backed local accounts and revocable opaque bearer sessions. It requires the latest backend and schema migration 0013 or later. The API does not expose public registration. Manual installation has no default account; the [Ubuntu installer](ubuntu-installer.md) creates Admin with a mandatory initial password replacement on an empty database.
 
 ## Install and bootstrap
 
@@ -40,7 +40,7 @@ Roles apply to the entire instance. Per-host/group permissions, SSO, MFA and LDA
 
 POST /api/v1/auth/login accepts JSON with username and password and returns access_token, token_type, expires_at and role. Send the token on each protected request in Authorization: Bearer TOKEN. Do not put credentials in URLs or store browser tokens in persistent localStorage. The native frontend holds tokens in memory only. See [web interface](web-interface.md). Tokens are generated with 32 random bytes, expire after eight hours and are stored only as SHA-256 digests. Passwords use Argon2id (64 MiB, 3 iterations, parallelism 2). Login is limited to five unsuccessful attempts per known enabled account in a 15-minute window and 60 attempts per minute across the instance. Successful login clears the account counter. This simple rate limiter can be abused to temporarily deny login; keep the API restricted and add proxy-level protection as appropriate.
 
-POST /auth/logout revokes the current token. POST /auth/password accepts old_password and new_password and revokes all sessions on success. Role, enabled status or password changes also revoke all affected sessions. In-flight requests can finish after revocation. The last enabled administrator cannot be disabled or demoted. Administrative user changes, scan requests and host changes are recorded with actor, action, target and time, without credential contents.
+POST /auth/logout revokes the current token. POST /auth/password accepts old_password and new_password and revokes all sessions on success. Role, enabled status or password changes also revoke all affected sessions. In-flight requests can finish after revocation. The last enabled administrator cannot be disabled or demoted. Usernames are case-sensitive. An installer account awaiting initial password replacement may only inspect its session, change its password or sign out; all other authenticated endpoints reject it. Administrative user changes, scan requests and host changes are recorded with actor, action, target and time, without credential contents.
 
 Use the authenticated GET /api/v1/openapi.json endpoint for the full schema. Interactive Swagger and ReDoc pages are disabled. The unauthenticated health endpoint reveals only a static status, not database readiness.
 
