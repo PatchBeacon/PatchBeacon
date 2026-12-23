@@ -32,6 +32,14 @@ products = Table("revision_products", metadata, revision(),
     Column("relationship", JSONB),
     Column("details", JSONB, nullable=False))
 
+identifiers = Table("revision_product_identifiers", metadata, revision(),
+    Column("product_id", Text, primary_key=True),
+    Column("kind", Text, primary_key=True),
+    Column("value", Text, primary_key=True),
+    ForeignKeyConstraint(["revision_id", "product_id"],
+                         ["revision_products.revision_id", "revision_products.product_id"]))
+Index("ix_revision_product_identifiers_lookup", identifiers.c.kind, identifiers.c.value)
+
 groups = Table("revision_product_groups", metadata, revision(),
     Column("group_id", Text, primary_key=True),
     Column("product_id", Text, primary_key=True),
@@ -81,7 +89,7 @@ remediation_targets = Table("revision_remediation_targets", metadata, revision()
     ForeignKeyConstraint(["revision_id", "vulnerability_ordinal", "remediation_ordinal"],
                          [f"revision_remediations.{c}" for c in ("revision_id", "vulnerability_ordinal", "remediation_ordinal")]))
 
-TABLES = (products, groups, statuses, scores, score_products, remediations, remediation_targets)
+TABLES = (products, identifiers, groups, statuses, scores, score_products, remediations, remediation_targets)
 
 def extract(revision_id, document):
     """Return insert-ready rows. No package matching or patch inference."""
@@ -113,6 +121,13 @@ def extract(revision_id, document):
         for relationship in tree.get(field, []):
             product(relationship["full_product_name"], relationship=relationship)
     rows[products.name] = list(known.values())
+    for pid, row in known.items():
+        helper = row["identification"]
+        for kind, values in (("purl", [helper.get("purl"), *helper.get("purls", [])]),
+                             ("cpe", [helper.get("cpe")])):
+            for value in dict.fromkeys(v for v in values if v):
+                rows[identifiers.name].append(dict(revision_id=revision_id,
+                    product_id=pid, kind=kind, value=value))
     group_rows = {}
     for group in tree.get("product_groups", []):
         for pid in group["product_ids"]:
