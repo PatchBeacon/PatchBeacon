@@ -28,10 +28,10 @@ def origin_hint(distribution, repo):
 
 def save_report(conn, snapshot_id, report, distribution):
     conn.execute(text("""
-        INSERT INTO linux_repository_scans(snapshot_id,mode,issues)
-        VALUES (:id,:mode,:issues)
-    """).bindparams(bindparam("issues",type_=JSONB)),
-        dict(id=snapshot_id,mode=report.mode,issues=report.issues))
+        INSERT INTO linux_repository_scans(snapshot_id,mode,issues,installed_origins)
+        VALUES (:id,:mode,:issues,:origins)
+    """).bindparams(bindparam("issues",type_=JSONB),bindparam("origins",type_=JSONB)),
+        dict(id=snapshot_id,mode=report.mode,issues=report.issues,origins=report.installed_origins))
     repos = [dict(repo, origin_hint=origin_hint(distribution, repo)) for repo in report.repositories]
     q = text("""
         INSERT INTO linux_repositories(snapshot_id,ordinal,repository_id,details)
@@ -50,7 +50,7 @@ def save_report(conn, snapshot_id, report, distribution):
 
 def load_report(conn, snapshot_id):
     scan = conn.execute(text("""
-        SELECT observed_at,mode,issues FROM linux_repository_scans WHERE snapshot_id=:id
+        SELECT observed_at,mode,issues,installed_origins FROM linux_repository_scans WHERE snapshot_id=:id
     """),{"id":snapshot_id}).mappings().one_or_none()
     if scan is None:
         return None
@@ -61,7 +61,8 @@ def load_report(conn, snapshot_id):
         SELECT details FROM linux_repository_candidates WHERE snapshot_id=:id ORDER BY ordinal
     """),{"id":snapshot_id}).scalars().all()
     return dict(observed_at=scan["observed_at"].isoformat(), mode=scan["mode"],
-                issues=scan["issues"],repositories=repositories,candidates=candidates)
+                issues=scan["issues"],repositories=repositories,candidates=candidates,
+                installed_origins=scan["installed_origins"])
 
 class RepositoryIntelligence:
     def __init__(self, distro, report, now=None):
@@ -69,6 +70,7 @@ class RepositoryIntelligence:
         self.report = report
         self.repos = {}
         self.by_package = {}
+        self.by_installed = {}
         self.old = True
         if report is not None:
             now = now or datetime.now(timezone.utc)
@@ -78,6 +80,8 @@ class RepositoryIntelligence:
                 self.repos.setdefault(repo["id"], []).append(repo)
             for row in report["candidates"]:
                 self.by_package.setdefault(row["name"], []).append(row)
+            for row in report.get("installed_origins", []):
+                self.by_installed.setdefault((row["name"],row["architecture"]),[]).append(row)
 
     def candidates(self, package):
         """Keep same-architecture candidates only; pacman has no arch field."""
@@ -89,6 +93,16 @@ class RepositoryIntelligence:
             enabled = bool(configs) and all(c.get("enabled") is True for c in configs)
             yield dict(row, configured_enabled=enabled,
                        origin_hints=sorted({c.get("origin_hint","UNKNOWN_OR_LOCAL") for c in configs}))
+
+    def installed_origins(self, package):
+        matches = []
+        for row in self.by_installed.get((package.name,package.architecture),[]):
+            try:
+                if compare_versions(self.distro.family,row["version"],package.version) == 0:
+                    matches.append(row)
+            except (ValueError,TypeError,RuntimeError):
+                continue
+        return matches
 
     def inspect(self, package, rule):
         """A cache hit is not a live availability check or a provenance proof."""
