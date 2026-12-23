@@ -1,0 +1,11 @@
+[Unit]
+Description=Run PatchBeacon Linux vendor feed sync every 30 minutes
+
+[Timer]
+OnCalendar=*-*-* *:05,35:00
+Persistent=true
+RandomizedDelaySec=60
+Unit=patchbeacon-linux-sync.service
+
+[Install]
+WantedBy=timers.target
