@@ -2,7 +2,7 @@
 
 [English](../en/installation.md)
 
-PatchBeacon befindet sich in einer frühen Entwicklungsphase und ist noch nicht produktionsreif. Voraussetzungen sind Python ab 3.11, PostgreSQL 18, GnuPG, Git mit Unterstützung für SHA-256-Repositorys, CA-Zertifikate und eine Linux-Distribution mit systemd. Installiere diese Komponenten über die Paketverwaltung der Distribution oder das offizielle PostgreSQL-Repository. Apache ist für das spätere Frontend vorgesehen.
+PatchBeacon befindet sich in einer frühen Entwicklungsphase und ist noch nicht produktionsreif. Voraussetzungen sind Python ab 3.11, PostgreSQL 18, GnuPG, OpenSSH-Client, Git mit Unterstützung für SHA-256-Repositorys, CA-Zertifikate und eine Linux-Distribution mit systemd. Installiere diese Komponenten über die Paketverwaltung der Distribution oder das offizielle PostgreSQL-Repository. Apache ist für das spätere Frontend vorgesehen.
 
 ## 1. Datenbank vorbereiten
 
@@ -77,4 +77,6 @@ Der Persistenz-Integrationstest benötigt PATCHBEACON_TEST_DATABASE_URL mit eine
 
 ## Bestehendes Backend aktualisieren
 
-Stoppe den Timer und lasse einen aktiven Import vor der Aktualisierung fertiglaufen. Sichere PostgreSQL und die geschützte Konfiguration. Lade den neuen Code, installiere das Backend erneut in der virtuellen Umgebung und führe alembic upgrade head als Dienstbenutzer mit der konfigurierten Datenbankverbindung aus. Die Migrationen 0004/0005 werten vorhandene Revisionen nachträglich aus und können bei großen Datenbanken länger dauern. Eine laufende Datenbank ist erforderlich. Aktiviere den Timer erst nach erfolgreicher Migration wieder. Starte weder einen alten Collector gegen das neue Schema noch einen neuen Collector vor Abschluss der Migration.
+Stoppe alle aktivierten PatchBeacon-Timer (einschließlich Host-Scan-Timer) und lasse aktive Importe und Scans vor der Aktualisierung fertiglaufen. Sichere PostgreSQL und die geschützte Konfiguration. Lade den neuen Code, installiere das Backend erneut in der virtuellen Umgebung und führe alembic upgrade head als Dienstbenutzer mit der konfigurierten Datenbankverbindung aus. Die Migrationen 0004/0005 werten vorhandene Revisionen nachträglich aus und können bei großen Datenbanken länger dauern. Eine laufende Datenbank ist erforderlich. Aktiviere den Timer erst nach erfolgreicher Migration wieder. Starte weder einen alten Collector gegen das neue Schema noch einen neuen Collector vor Abschluss der Migration.
+
+Für verwaltetes Monitoring nach Migration 0010 die [Host-Verwaltung](managed-hosts.md) einrichten und patchbeacon-host-scan.timer aktivieren. Für RPM-Signaturprüfungen rpm/rpmkeys auf dem Collector installieren. Die Distributionsfeed-Timer separat gemäß [Linux-Monitoring](linux-monitoring.md) aktivieren.
