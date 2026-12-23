@@ -89,7 +89,7 @@ def main():
         policy = args.live_policy or (default_policy if default_policy.is_file() else None)
         if not args.cache_only:
             collect_live(inventory.distro, inventory.packages, inventory.repository_report, policy,
-                         architecture=inventory.architecture, timeout=settings.timeout_seconds,
+                         architecture=inventory.architecture, host_key=args.host_key, timeout=settings.timeout_seconds,
                          rate=settings.requests_per_second)
         engine = make_engine(settings.database_url)
         try:
