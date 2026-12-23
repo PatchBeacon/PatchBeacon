@@ -13,6 +13,7 @@ import re
 import tarfile
 import tomllib
 import tempfile
+import subprocess
 from contextlib import ExitStack
 from .trust_catalog import docker_policy, distribution_policy
 from urllib.parse import urlsplit
@@ -269,24 +270,47 @@ def matches_policy(policy,distro,repo):
             and any(all(e.get(k)==v for k,v in endpoint(policy["match_url"]).items())
                     for e in repo.get("endpoints",[])))
 
+class ArtifactUnavailable(ValueError):
+    def __init__(self,status):
+        self.status=status
+        super().__init__(status)
+
+class ArtifactRejected(ValueError):
+    pass
+
+class ArtifactCheckError(ValueError):
+    pass
+
 def verify_artifact(client,policy,verifier,row,info,family):
     if not 0 < info["size"] <= ARTIFACT_LIMIT:
         return "SIZE_LIMIT",[]
     url = relative_url(safe_base(policy["base_url"]),info["path"])
-    payload = get(client,url,ARTIFACT_LIMIT)
-    checked_digest(payload,info["algorithm"],info["digest"],info["size"])
-    if family=="deb":
-        if not info["metadata_signed"]:
-            raise ValueError("Unsigned APT metadata")
-        verify_deb_identity(payload,row)
-        return "VERIFIED",info["signers"]
-    if family=="rpm":
-        verifier.verify_rpm(payload,row["name"],row["version"],row["architecture"])
-        return "VERIFIED",[]  # rpm verifies against the isolated pinned key database.
-    signature = base64.b64decode(info["signature"],validate=True) if info["signature"] else get(client,url+".sig",2*1024*1024)
-    _,signers = verifier.verify(payload,signature)
-    verify_pacman_identity(payload,row)
-    return "VERIFIED",signers
+    try:
+        payload = get(client,url,ARTIFACT_LIMIT)
+    except httpx.HTTPStatusError as exc:
+        code=exc.response.status_code
+        raise ArtifactUnavailable("NOT_FOUND" if code in (404,410) else
+            "ACCESS_DENIED" if code in (401,403) else "HTTP_ERROR") from None
+    except Exception:
+        raise ArtifactUnavailable("NETWORK_OR_LIMIT_ERROR") from None
+    try:
+        checked_digest(payload,info["algorithm"],info["digest"],info["size"])
+        if family=="deb":
+            if not info["metadata_signed"]:
+                raise ValueError("Unsigned APT metadata")
+            verify_deb_identity(payload,row)
+            return "VERIFIED",info["signers"]
+        if family=="rpm":
+            verifier.verify_rpm(payload,row["name"],row["version"],row["architecture"])
+            return "VERIFIED",[]  # rpm verifies against the isolated pinned key database.
+        signature = base64.b64decode(info["signature"],validate=True) if info["signature"] else get(client,url+".sig",2*1024*1024)
+        _,signers = verifier.verify(payload,signature)
+        verify_pacman_identity(payload,row)
+        return "VERIFIED",signers
+    except (OSError,subprocess.TimeoutExpired):
+        raise ArtifactCheckError("Verifier unavailable or timed out") from None
+    except Exception:
+        raise ArtifactRejected("Downloaded bytes failed identity or integrity verification") from None
 
 def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60,rate=5,client_factory=PublicClient):
     policies,budget,builtin,official = load_policy(policy_path)
@@ -367,15 +391,28 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                             metadata_signers=info["signers"],metadata_date=info["metadata_date"],
                             approved_fingerprints=sorted(verifier.pins),trust_source=policy.get("trust_source","administrator_policy"),
                             expected_digest=info["digest"],digest_algorithm=info["algorithm"],
-                            artifact_status="NOT_CHECKED",artifact_signers=[])
+                            artifact_status="NOT_CHECKED",artifact_signers=[],
+                            artifact_availability="NOT_CHECKED",artifact_trust="UNKNOWN")
                         if budget>0:
                             budget-=1
                             try:
                                 status,signers = verify_artifact(client,policy,verifier,row,info,distro.family)
-                                row.update(artifact_status=status,artifact_signers=signers)
-                            except Exception:
-                                row["artifact_status"]="FAILED_OR_UNAVAILABLE"
+                                row.update(artifact_status=status,artifact_signers=signers,
+                                    artifact_availability="DOWNLOADED" if status=="VERIFIED" else status,
+                                    artifact_trust="VERIFIED" if status=="VERIFIED" else "UNKNOWN")
+                            except ArtifactUnavailable as exc:
+                                row.update(artifact_status="NOT_VERIFIED",artifact_availability=exc.status)
+                                report.issues.append("live_artifact_unavailable")
+                            except ArtifactRejected:
+                                row.update(artifact_status="REJECTED",artifact_availability="DOWNLOADED",artifact_trust="REJECTED")
                                 report.issues.append("live_artifact_verification_failed")
+                            except ArtifactCheckError:
+                                row.update(artifact_status="CHECK_ERROR",artifact_availability="DOWNLOADED")
+                                report.issues.append("live_artifact_verifier_error")
+                            except Exception:
+                                row["artifact_status"]="CHECK_ERROR"
+                                report.issues.append("live_artifact_verifier_error")
+                            row["artifact_checked_at"]=datetime.now(timezone.utc).isoformat()
                         live_rows.append(row)
             except Exception:
                 repo["live_index_status"]="FAILED_OR_UNVERIFIED"
