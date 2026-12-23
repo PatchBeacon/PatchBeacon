@@ -1,16 +1,25 @@
-## Hi there 👋
+## License
 
-<!--
-**PatchBeacon/PatchBeacon** is a ✨ _special_ ✨ repository because its `README.md` (this file) appears on your GitHub profile.
+This project is licensed under the **Source-Available Community License (SACL) v1.0**.
 
-Here are some ideas to get you started:
+### You are free to
 
-- 🔭 I’m currently working on ...
-- 🌱 I’m currently learning ...
-- 👯 I’m looking to collaborate on ...
-- 🤔 I’m looking for help with ...
-- 💬 Ask me about ...
-- 📫 How to reach me: ...
-- 😄 Pronouns: ...
-- ⚡ Fun fact: ...
--->
+- Use the software for personal and commercial purposes at no cost.
+- Self-host the software within your organization.
+- Inspect and modify the source code for internal use.
+- Redistribute unmodified copies of the software free of charge.
+- Contribute improvements through official contribution channels.
+
+### You are not permitted to
+
+- Distribute modified versions of the software.
+- Sell or commercially redistribute the software.
+- Offer the software as a paid hosted or managed service.
+- Rebrand and distribute the software as your own product.
+- Remove copyright or attribution notices.
+
+This project is source-available and is not licensed under an OSI-approved open-source license.
+
+Additional enterprise features may be offered under a separate commercial license.
+
+See the (./LICENSE) file for the complete license terms.
