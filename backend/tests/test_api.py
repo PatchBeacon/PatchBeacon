@@ -97,6 +97,26 @@ class APITests(unittest.TestCase):
         self.assertTrue(any(r["action"]=="host.disable" for r in audit))
         self.assertNotIn(self.password,repr(audit))
 
+    def test_frontend_host_config_and_fleet_findings(self):
+        endpoint=self.add_host()
+        self.assertEqual(self.client.get(endpoint+"/config",headers=self.v).status_code,403)
+        self.assertEqual(self.client.get(endpoint+"/config",headers=self.o).status_code,403)
+        r=self.client.get(endpoint+"/config",headers=self.a)
+        self.assertEqual(r.status_code,200)
+        config=r.json()
+        self.assertEqual(config["identity_file"],"key")
+        self.assertEqual(config["known_hosts"],"known")
+        self.assertNotIn(self.root.name,r.text)
+        config["interval_minutes"]=60
+        self.assertEqual(self.client.put(endpoint,json=config,headers=self.a).status_code,200)
+        self.assertEqual(self.client.get(endpoint+"/config",headers=self.a).json()["interval_minutes"],60)
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE managed_hosts SET identity_file='/etc/passwd' WHERE host_key=:h"),{"h":self.host})
+        self.assertEqual(self.client.get(endpoint+"/config",headers=self.a).status_code,409)
+        self.assertEqual(self.client.get(self.base+"/findings").status_code,401)
+        self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
+        self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
+
     def test_session_hash_revocation_expiry_and_last_admin(self):
         token=self.v["Authorization"].split()[1]
         with self.engine.connect() as conn:
