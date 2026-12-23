@@ -1,0 +1,11 @@
+[Unit]
+Description=Run PatchBeacon CSAF synchronization every 30 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,30:00
+Persistent=true
+RandomizedDelaySec=60
+Unit=patchbeacon-sync.service
+
+[Install]
+WantedBy=timers.target
