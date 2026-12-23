@@ -44,4 +44,4 @@ This project is source-available and is not licensed under an OSI-approved open-
 
 Additional enterprise features may be offered under a separate commercial license.
 
-See the [LICENSE](./LICENSE) file for the complete license terms.
+See the [LICENSE](./license) file for the complete license terms.
