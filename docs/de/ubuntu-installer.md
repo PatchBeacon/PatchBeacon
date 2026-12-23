@@ -44,7 +44,7 @@ Nach der Passwortänderung mit denselben Optionen und dem ausdrücklich freigege
 sudo bash install-ubuntu-26.04.sh --server-name patchbeacon.example.internal --allow-cidr 192.168.10.0/24
 ```
 
-Das tatsächliche Management-Netz einsetzen; mehrere --allow-cidr-Optionen sind möglich. Apache lehnt Zugriffe außerhalb dieser Netze ab (außer lokalen Zugriffen). Solange ein aktives Konto noch sein Initialpasswort ändern muss, verweigert der Installer die Netzwerkfreigabe. Firewall-Regeln werden nicht verändert. Eine Änderung der Listener-/Apache-Konfiguration kann einen kurzen Apache-Neustart auslösen und damit andere Websites betreffen. Bestehende TLS-Sites und Firewall-Regeln werden nicht entfernt. Mit --port einen freien dedizierten Port wählen, Standard 8443. Ein vorhandenes vertrauenswürdiges Zertifikat über --tls-cert und --tls-key mit absoluten Pfaden angeben; es muss zum --server-name passen und dem System-CA-Speicher vertrauen. Die TLS-Prüfung wird niemals abgeschaltet. Bei Wiederholung dieselben Optionen angeben, sonst gilt erneut der lokale Zugriff.
+Das tatsächliche Management-Netz einsetzen; mehrere --allow-cidr-Optionen sind möglich. Apache lehnt Zugriffe außerhalb dieser Netze ab (außer lokalen Zugriffen). Solange ein aktives Konto noch sein Initialpasswort ändern muss, verweigert der Installer die Netzwerkfreigabe. Firewall-Regeln werden nicht verändert. Eine eigene Apache-Instanz als patchbeacon-web.service verwendet ihre eigene Konfiguration und ihren eigenen Listener. System-Apache, dessen Sites, ports.conf und Firewall bleiben unverändert. Eine Wiederholung unterbricht kurzzeitig nur PatchBeacon selbst. Mit --port einen freien dedizierten Port wählen, Standard 8443. Ein vorhandenes vertrauenswürdiges Zertifikat über --tls-cert und --tls-key mit absoluten Pfaden angeben; es muss zum --server-name passen und dem System-CA-Speicher vertrauen. Die TLS-Prüfung wird niemals abgeschaltet. Bei Wiederholung dieselben Optionen angeben, sonst gilt erneut der lokale Zugriff.
 
 ## Pfade und Betrieb
 
@@ -56,12 +56,12 @@ Das tatsächliche Management-Netz einsetzen; mehrere --allow-cidr-Optionen sind 
 | /etc/patchbeacon/trusted-keys | Repository-Vertrauensschlüssel |
 | /etc/patchbeacon/secrets | Lokale Repository-/Versandzugangsdaten |
 | /var/www/patchbeacon | Ausschließlich statisches Frontend |
-| /etc/apache2/sites-available/patchbeacon.conf | Dedizierte HTTPS-Konfiguration |
+| /etc/patchbeacon/apache.conf | Dedizierte HTTPS-Konfiguration |
 | /var/backups/patchbeacon | Root-geschützte Datenbanksicherungen vor Migrationen |
 
 ```bash
 systemctl list-timers 'patchbeacon-*'
-systemctl status patchbeacon-api.service apache2
+systemctl status patchbeacon-api.service patchbeacon-web.service
 journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -f
 ```
 
