@@ -9,6 +9,7 @@ from sqlalchemy import text
 from patchbeacon.database import make_engine
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.ssh_inventory import Inventory
+from patchbeacon.repository_inventory import RepositoryReport, candidate, endpoint
 from patchbeacon.linux_storage import save_inventory, refresh_source
 from patchbeacon.linux_sources import debian_rules
 from patchbeacon.linux_assessment import assess_snapshot
@@ -28,7 +29,9 @@ class LinuxStorageTests(unittest.TestCase):
         engine = make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
         name = "test-" + str(uuid4())
         pkg = Package(name, "1.0-1", "amd64", name, "1.0-1")
-        inv = Inventory(detect_distribution("ID=debian\nVERSION_ID=12"), "x86_64", "6.1", [pkg])
+        report = RepositoryReport(repositories=[{"id":"test-external","enabled":True,"endpoints":[endpoint("https://packages.example/repo")]}],
+            candidates=[candidate(name,"amd64","1.0-2","test-external",True,name,"1.0-2")])
+        inv = Inventory(detect_distribution("ID=debian\nVERSION_ID=12"), "x86_64", "6.1", [pkg], report)
         snapshot = None
         try:
             snapshot = save_inventory(engine, name, inv)
@@ -37,7 +40,11 @@ class LinuxStorageTests(unittest.TestCase):
             self.assertEqual(refresh_source(engine, client, name, "https://example.org", debian_rules), 1)
             self.assertEqual(refresh_source(engine, client, name, "https://example.org", debian_rules), 0)
             self.assertEqual(client.headers["If-None-Match"], "test")
-            self.assertEqual(assess_snapshot(engine, snapshot)["findings"][0]["status"], "UNKNOWN")
+            automatic = assess_snapshot(engine, snapshot)["findings"][0]
+            self.assertEqual(automatic["status"], "UNKNOWN")
+            self.assertEqual(automatic["repository_fix"], "UNKNOWN")
+            self.assertEqual(automatic["repository_intelligence"]["status"], "FIX_VERSION_IN_CACHE")
+            self.assertEqual(automatic["repository_intelligence"]["matching_candidates"][0]["repository_id"], "test-external")
             result = assess_snapshot(engine, snapshot, {"0": {"origin_verified": True,
                 "repository_checked": True, "source_candidate_scope_verified": True,
                 "source_candidate_version": "1.0-2"}})
