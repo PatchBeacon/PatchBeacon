@@ -122,8 +122,9 @@ class RepositoryIntelligence:
                 continue
             try:
                 compare = lambda a,b: compare_versions(self.distro.family,a,b)
+                meets = compare(version, rule.fixed_version) >= 0 and compare(version,installed) > 0
                 comparable += 1
-                if compare(version, rule.fixed_version) >= 0 and compare(version,installed) > 0:
+                if meets:
                     found.append(dict(row, compared_version=version,
                                       scope_key=rule.scope_key, vendor_rule_scope_verified=rule.scope_verified))
             except (ValueError,TypeError,RuntimeError):
@@ -136,6 +137,8 @@ class RepositoryIntelligence:
         return dict(result,reason="candidate_or_source_data_incomplete")
 
     def updates(self, package):
+        if self.old:
+            return []
         rows = []
         for row in self.candidates(package):
             try:
