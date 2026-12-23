@@ -94,6 +94,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         # The reverse proxy also enforces a body size cap. Reject unbounded
         # bodies and cross-origin browser mutation requests (no CORS enabled).
         if request.method in ("POST","PUT","PATCH"):
+            if request.headers.get("transfer-encoding"):
+                return JSONResponse({"detail":"Streaming request bodies unsupported"},400)
             if request.headers.get("sec-fetch-site")=="cross-site":
                 return JSONResponse({"detail":"Cross-site request denied"},403)
             length=request.headers.get("content-length")
@@ -145,10 +147,6 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return check
     admin=allow("admin")
     operator=allow("admin","operator")
-
-    def record(p,action,target):
-        with engine.begin() as conn:
-            auth.audit(conn,p["username"],action,target)
 
     def require_host(key):
         with engine.connect() as conn:
@@ -211,33 +209,54 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 ORDER BY id DESC LIMIT :limit OFFSET :offset
             """),dict(limit=limit,offset=offset)).mappings()]
 
+    @router.get("/overview")
+    def overview(p=Depends(principal)):
+        with engine.connect() as conn:
+            row=conn.execute(text("""
+                SELECT count(*) AS hosts,count(*) FILTER (WHERE h.enabled) AS enabled_hosts,
+                    count(*) FILTER (WHERE r.status='RUNNING') AS running_hosts,
+                    count(*) FILTER (WHERE r.status='FAILED') AS failed_hosts,
+                    count(*) FILTER (WHERE r.status='PARTIAL') AS partial_hosts,
+                    count(*) FILTER (WHERE h.scan_requested) AS queued_hosts,
+                    count(*) FILTER (WHERE a.id IS NULL) AS never_assessed_hosts,
+                    COALESCE(sum((a.status_counts->>'VULNERABLE')::bigint),0) AS vulnerable_rule_observations,
+                    COALESCE(sum((a.status_counts->>'UNKNOWN')::bigint),0) AS unknown_rule_observations
+                FROM managed_hosts h
+                LEFT JOIN LATERAL (SELECT status FROM host_scan_runs
+                    WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
+                LEFT JOIN LATERAL (SELECT id,status_counts FROM host_assessments
+                    WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
+            """)).mappings().one()
+        return dict(row,warning="Latest stored rule observations, not unique CVEs or current proof of safety.")
+
     @router.get("/hosts")
     def hosts(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
         return list_hosts(engine,limit=limit,offset=offset)
 
     @router.post("/hosts/{host_key}",status_code=201)
     def add_host(host_key:str,body:HostInput,p=Depends(admin)):
-        register_host(engine,host_config(host_key,body))
-        record(p,"host.create",host_key)
+        register_host(engine,host_config(host_key,body),actor=p["username"])
         return {"host_key":host_key,"registered":True}
 
     @router.put("/hosts/{host_key}")
     def replace_host(host_key:str,body:HostInput,p=Depends(admin)):
         require_host(host_key)
-        register_host(engine,host_config(host_key,body),replace=True)
-        record(p,"host.update",host_key)
+        register_host(engine,host_config(host_key,body),replace=True,actor=p["username"])
         return {"host_key":host_key,"updated":True}
 
     @router.patch("/hosts/{host_key}/state")
     def host_state(host_key:str,body:HostState,p=Depends(admin)):
         require_host(host_key)
-        set_enabled(engine,host_key,body.enabled)
-        record(p,"host.enable" if body.enabled else "host.disable",host_key)
+        set_enabled(engine,host_key,body.enabled,actor=p["username"])
         return {"enabled":body.enabled}
 
     @router.post("/hosts/{host_key}/scan",status_code=202)
     def request_scan(host_key:str,p=Depends(operator)):
         with engine.begin() as conn:
+            actor=conn.execute(text("SELECT role,enabled FROM api_users WHERE username=:u FOR SHARE"),
+                               {"u":p["username"]}).mappings().one_or_none()
+            if not actor or not actor["enabled"] or actor["role"] not in ("admin","operator"):
+                raise HTTPException(403,"Forbidden")
             row=conn.execute(text("""
                 SELECT enabled FROM managed_hosts WHERE host_key=:h FOR UPDATE
             """),{"h":host_key}).mappings().one_or_none()
@@ -300,8 +319,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
             """),dict(cve=cve,limit=limit,offset=offset)).mappings()]
 
     @router.get("/notifications")
-    def notifications(host_key:str|None=None,limit:int=Query(100,ge=1,le=500),p=Depends(principal)):
-        return list_events(engine,host_key=host_key,limit=limit)
+    def notifications(host_key:str|None=None,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        return list_events(engine,host_key=host_key,limit=limit,offset=offset)
 
     @router.get("/openapi.json")
     def schema(p=Depends(principal)):
