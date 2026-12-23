@@ -93,3 +93,27 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,limit=100,off
         result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
             " ORDER BY ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
     return dict(result,limit=limit,offset=offset)
+
+def cve_history(engine,host_key,cve,*,limit=50,offset=0):
+    """Include assessments without this CVE explicitly; absence is not a fix."""
+    page(limit,offset)
+    if not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}",cve):
+        raise ValueError("Invalid CVE")
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        rows=[dict(r) for r in conn.execute(text("""
+            WITH selected AS (
+                SELECT id,snapshot_id,scan_run_id,assessed_at FROM host_assessments
+                WHERE host_key=:host ORDER BY id DESC LIMIT :limit OFFSET :offset
+            )
+            SELECT s.*, COALESCE(f.findings,'[]'::jsonb) AS findings
+            FROM selected s
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(details ORDER BY ordinal) AS findings
+                FROM host_assessment_findings WHERE assessment_id=s.id AND cve=:cve
+            ) f ON true
+            ORDER BY s.id DESC
+        """),dict(host=host_key,cve=cve,limit=limit,offset=offset)).mappings()]
+    for row in rows:
+        row["observation"]="OBSERVED" if row["findings"] else "NOT_OBSERVED"
+    return dict(host_key=host_key,cve=cve,observations=rows,limit=limit,offset=offset,
+                warning="NOT_OBSERVED does not mean PATCHED; only recorded findings establish their own status.")
