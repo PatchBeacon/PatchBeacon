@@ -1,0 +1,59 @@
+name: Live BSI smoke test
+
+on:
+  push:
+    paths:
+      - 'backend/tests/live_smoke.py'
+      - '.github/workflows/live-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: patchbeacon
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: patchbeacon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U patchbeacon -d patchbeacon_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PATCHBEACON_CONFIG: ${{ github.workspace }}/config/patchbeacon.example.toml
+      PATCHBEACON_DATABASE_URL: postgresql+psycopg://patchbeacon:ci-only-password@localhost:5432/patchbeacon_test
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install backend
+        working-directory: backend
+        run: python -m pip install .
+      - name: Migrate test database
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Import one verified BSI advisory
+        working-directory: backend
+        run: python tests/live_smoke.py
