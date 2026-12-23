@@ -5,6 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 import os
 import tempfile
+import subprocess
+import sys
+import time
+from patchbeacon.config import Settings
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 import unittest
@@ -14,7 +18,7 @@ import httpx
 from sqlalchemy import text
 from patchbeacon.database import make_engine
 from patchbeacon.managed_hosts import (HostConfig, register_host, set_enabled, list_hosts,
-    scan_hosts, scheduler_lock, SchedulerBusy, claim, scan_status, host_lock_id)
+    scan_hosts, scheduler_lock, SchedulerBusy, claim, scan_status, host_lock_id, run_with_deadline)
 from patchbeacon.assessment_history import history, assessment_details, assess_and_store, cve_history
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.ssh_inventory import Inventory
@@ -40,6 +44,22 @@ class HostValidationTests(unittest.TestCase):
             repositories=[dict(enabled=True,live_index_status="NO_APPROVED_POLICY")])
         self.assertEqual(scan_status(report),"PARTIAL")
 
+    def test_deadline_kills_local_process_group(self):
+        with tempfile.TemporaryDirectory() as temp:
+            marker=Path(temp)/"survived"
+            ready=Path(temp)/"ready"
+            code=("import subprocess,sys,time; from pathlib import Path; "
+                  "subprocess.Popen([sys.executable,'-c',"
+                  "'import time,sys; from pathlib import Path; time.sleep(2); Path(sys.argv[1]).touch()',sys.argv[1]]); "
+                  "Path(sys.argv[2]).touch(); time.sleep(30)")
+            start=time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_with_deadline([sys.executable,"-c",code,str(marker),str(ready)],b"",0.8)
+            self.assertLess(time.monotonic()-start,2)
+            self.assertTrue(ready.exists())
+            time.sleep(2.1)
+            self.assertFalse(marker.exists(),"Descendant escaped process-group timeout")
+
     def test_invalid_configuration(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/"key"
@@ -48,7 +68,7 @@ class HostValidationTests(unittest.TestCase):
             host=HostConfig("server-01","lab.example","monitor",str(path),str(path))
             host.validate()
             for change in (dict(username="root"),dict(hostname="-oProxyCommand=x"),dict(host_key="../x"),
-                           dict(interval_minutes=0),dict(port=65536),dict(verify_installed=1001),
+                           dict(interval_minutes=0),dict(port=65536),dict(verify_installed=1001),dict(scan_timeout_seconds=29),
                            dict(cache_only=True,live_policy=str(path)),dict(identity_file="/tmp/%h"),
                            dict(upstream_release="9")):
                 with self.subTest(change=change),self.assertRaises(ValueError):
@@ -130,6 +150,34 @@ class ManagedTests(unittest.TestCase):
         self.assertTrue(all(r["status"]=="PARTIAL" for r in result))
         self.assertEqual(len(history(self.engine,self.name)["scan_runs"]),1)
         self.assertEqual(len(history(self.engine,self.other)["scan_runs"]),1)
+
+    def test_timeout_persisted_and_other_host_continues(self):
+        self.other=self.name+"-2"
+        register_host(self.engine,replace(self.host,host_key=self.other))
+        settings=Settings(os.environ["PATCHBEACON_TEST_DATABASE_URL"],"https://example.org/a","https://example.org/b")
+        import json
+        real=run_with_deadline
+        def launch(argv,payload,timeout):
+            data=json.loads(payload)
+            if data["host"]["host_key"]==self.name:
+                self.assertEqual(timeout,600)
+                return real([sys.executable,"-c","import time; time.sleep(20)"],b"",0.2)
+            # Other worker can finish without waiting for the failing host.
+            from patchbeacon.managed_hosts import execute_claimed,HostConfig
+            with self.engine.connect() as conn:
+                execute_claimed(self.engine,conn,data["run_id"],HostConfig(**data["host"]),settings,
+                                collector=lambda *_:self.inventory)
+            return 0
+        with patch("patchbeacon.managed_hosts.run_with_deadline",side_effect=launch):
+            results=scan_hosts(self.engine,settings,workers=2)
+        by_host={r["host_key"]:r for r in results}
+        self.assertEqual(by_host[self.name]["error_code"],"host_timeout")
+        self.assertEqual(by_host[self.name]["status"],"FAILED")
+        self.assertEqual(by_host[self.other]["status"],"PARTIAL")
+        self.assertEqual(history(self.engine,self.name)["scan_runs"][0]["error_code"],"host_timeout")
+        with scheduler_lock(self.engine,host_lock_id(self.name)):
+            pass
+        self.assertEqual(scan_hosts(self.engine,settings,collector=self.collector),[])
 
     def test_schedule_history_and_disable(self):
         self.assertEqual(list_hosts(self.engine)[0]["interval_minutes"],30)
