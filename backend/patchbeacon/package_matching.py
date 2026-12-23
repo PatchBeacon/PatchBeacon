@@ -72,8 +72,8 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
             return Finding(Status.UNKNOWN, unknown, "no_version_boundary")
         if compare(installed, rule.fixed_version) >= 0:
             return Finding(Status.PATCHED, unknown, "installed_version_meets_vendor_fix")
-        if rule.observed_affected_version and compare(installed, rule.observed_affected_version) < 0:
-            return Finding(Status.UNKNOWN, unknown, "older_than_observed_affected_version")
+        if rule.observed_affected_version and compare(installed, rule.observed_affected_version) != 0:
+            return Finding(Status.UNKNOWN, unknown, "outside_observed_affected_version")
         availability = unknown
         if repository_checked and candidate_scope_verified:
             if candidate_version is None:
