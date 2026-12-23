@@ -1,0 +1,52 @@
+# PatchBeacon web interface
+
+[Deutsch](../de/web-interface.md)
+
+The native web frontend uses HTML, CSS and JavaScript modules without a Node build, CDN, analytics or remote assets. It is a same-origin client of the versioned REST API. English and German interface text and light/dark appearance can be switched at runtime. The interface is a development preview, not a production security certification.
+
+## Install on Apache
+
+Install or upgrade the backend, run Alembic to head (at least migration 0012), bootstrap the first local administrator and start the Uvicorn systemd service according to [REST API](rest-api.md). Enable the managed host timer and vendor feeds. The web server does not itself execute scans.
+
+On the collector, publish only the frontend directory, not the repository root or configuration directories. For a fresh installation:
+
+```bash
+sudo install -d -m 0755 /var/www/patchbeacon
+sudo cp -a /opt/patchbeacon/frontend/. /var/www/patchbeacon/
+sudo chown -R root:root /var/www/patchbeacon
+sudo find /var/www/patchbeacon -type d -exec chmod 0755 {} +
+sudo find /var/www/patchbeacon -type f -exec chmod 0644 {} +
+```
+
+Include [patchbeacon-web.example.conf](../../deploy/apache/patchbeacon-web.example.conf) inside an existing HTTPS-only Apache VirtualHost. It sets the document root, reverse proxy, request size limit and security headers. Do not include the separate API proxy snippet as well. Enable mod_proxy, mod_proxy_http, mod_headers, mod_mime and TLS (mod_ssl). Use an administrator-provisioned trusted TLS certificate and restrict the virtual host to the management network. Apache module enable/reload commands vary by distribution. Example on Debian/Ubuntu:
+
+```bash
+sudo a2enmod ssl proxy proxy_http headers
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+```
+
+The example is not a complete TLS VirtualHost: configure ServerName, certificate and private key, listener and access restrictions in the enclosing host. The UI is deployed at the root of its own HTTPS origin, not under an arbitrary URL prefix. Uvicorn remains bound to 127.0.0.1:8765. Do not serve it directly to the network. On an update, redeploy the frontend together with the backend; remove obsolete assets from the dedicated document root after checking the deployment.
+
+## Interface
+
+- Overview: registered, enabled, running, queued, failed, partial and never-assessed hosts; vulnerable and unknown rule observations; recent events and host status.
+- Hosts: list, add, edit, enable/disable, manual scan request, interval and timeout, SSH aliases and repository-policy alias. History, assessment, package inventory and repository views are tied to stored snapshots.
+- CVE findings: latest stored assessments across managed hosts, server-side host/CVE/status filtering, publisher advisories and per-host CVE timeline. Historical entries remain available in the host view. Counts are individual rule observations, not unique CVEs.
+- Repositories: detected internal, external and unclassified sources (not inferred from domain hints alone), live index status, candidate artifact verification and installed-file audit results. Endpoint paths and credentials are intentionally not exposed. The administrator can generate separate internal/external TOML entries for local enrollment.
+- Notifications: event and delivery history, status and attempts, host filter; administrator template builder for TLS SMTP or signed HTTPS webhooks.
+- Users & roles: administrator-only account creation, role change, enable/disable and password reset. Audit log. All users can change their own password and sign out.
+
+The admin/operator/viewer roles are enforced by the API, not merely by navigation visibility. Operator can queue a scan of an enabled host; viewer is read-only except own session/password. Instance-wide permissions remain in effect. Scan requests return 202 and are processed asynchronously by the existing timer/worker pool. Use Refresh to load current observations.
+
+Host registration requires locally provisioned SSH key and known-hosts file in /etc/patchbeacon/ssh; optional host policies in /etc/patchbeacon/repository-policies. Enter only their basename, not a path. CLI-provisioned hosts whose existing files are outside these directories cannot be edited in the browser until an administrator migrates their configuration. Files are not uploaded or returned.
+
+The repository and notification builders produce TOML snippets; they do not activate or overwrite policies. Independently validate a repository fingerprint, install its public key and merge the snippet into /etc/patchbeacon/repository-trust.toml (or host-specific policy). Review notification recipients and merge the channel into /etc/patchbeacon/notifications.toml. See [repository trust](repository-trust.md) and [notifications](notifications.md). Credentials remain in protected local files. Template fields do not provide every advanced option; use local TOML for custom mTLS, database name, mirror root and other advanced parameters.
+
+## Security and verification
+
+Bearer tokens exist only in JavaScript memory and are not written to localStorage, sessionStorage, cookies or URLs. A reload requires login again; language and theme preferences alone persist. An abandoned token expires under the backend session policy. Sign out to revoke the active token. No CORS is enabled. Remote evidence is rendered as text, not executable HTML. Apache enforces a same-origin CSP, nosniff, anti-framing, no-referrer and no-store headers. Do not loosen these headers to allow external scripts. TLS and deployment access controls remain the administrator's responsibility. There is no independent security audit.
+
+The CI frontend smoke uses an isolated PostgreSQL 18 database, a native Ubuntu SSH inventory, actual Uvicorn, Apache HTTPS and Chromium. The browser test covers role-dependent navigation, host registration/editing, scan queuing, CVE filtering, malicious evidence text, internal repository template, user creation, localization and mobile layout. The CI certificate is self-signed and ignored only by the test client; never disable TLS verification in a real deployment.
+
+Limitations: no direct graphical trust-key upload or activation of repository/notification policy changes, no host-specific ACLs, SSO or MFA, no automatic live refresh, no production Apache deployment certification. Unknown or absent findings must never be treated as evidence of remediation.
