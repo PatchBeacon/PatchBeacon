@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'deploy/install-ubuntu-26.04.sh'
+      - 'deploy/systemd/patchbeacon-web.service'
       - '.github/workflows/installer-ubuntu.yml'
   workflow_dispatch:
 
@@ -95,10 +96,10 @@ jobs:
           finally:
               p.unlink(missing_ok=True)
           PY
-          sudo systemctl is-active patchbeacon-api.service apache2
+          sudo systemctl is-active patchbeacon-api.service patchbeacon-web.service
           sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
       - name: Diagnostic service state on failure
         if: failure()
         run: |
-          sudo systemctl status patchbeacon-api.service apache2 postgresql --no-pager || true
-          sudo journalctl -u patchbeacon-api.service -u apache2 -n 50 --no-pager || true
+          sudo systemctl status patchbeacon-api.service patchbeacon-web.service postgresql --no-pager || true
+          sudo journalctl -u patchbeacon-api.service -u patchbeacon-web.service -n 50 --no-pager || true
