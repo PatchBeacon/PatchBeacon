@@ -1,0 +1,30 @@
+# Copy to /etc/patchbeacon/notifications.toml; no destinations are enabled by default.
+# Use a unique channel ID per destination; do not reuse IDs for new recipients.
+# Credentials/HMAC keys are read from protected absolute local files.
+# include_existing is set when the channel is first enrolled; default false.
+# Without host_keys (or with an empty list), all hosts match.
+#
+# [[channels]]
+# id = "security-email"
+# type = "smtp"
+# language = "de"
+# host = "mail.example.internal"
+# port = 587
+# tls = "starttls" # or "implicit" (default port 465 for implicit)
+# from = "patchbeacon@example.org"
+# to = "security@example.org"
+# username = "patchbeacon"
+# password_file = "/etc/patchbeacon/secrets/smtp-password"
+# ca_file = "/etc/patchbeacon/trusted-keys/company-ca.crt" # optional
+# events = ["VULNERABLE", "CSAF_VENDOR_FIX_REPORTED", "DISTRO_FIX_REPORTED",
+#           "REPOSITORY_PACKAGE_VERIFIED", "REPOSITORY_FIX_AVAILABLE", "PATCHED"]
+# include_existing = false
+# host_keys = ["server-01", "server-02"]
+#
+# [[channels]]
+# id = "security-webhook"
+# type = "webhook"
+# url = "https://alerts.example.org/patchbeacon"
+# secret_file = "/etc/patchbeacon/secrets/webhook-hmac"
+# events = ["CVE_CANDIDATE", "VULNERABLE", "REPOSITORY_PACKAGE_VERIFIED"]
+# include_existing = false
