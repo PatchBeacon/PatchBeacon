@@ -45,9 +45,9 @@ def import_document(engine, client, validator, integrity, provider_url, name, re
     with Session(engine) as session, session.begin():
         inserted = False
         if response.status_code != 304:
-            integrity.verify(ref, response.content)
+            evidence = integrity.verify(ref, response.content)
             validator.validate(response.content)
-            inserted = store_document(session, provider_url, name, ref.url, response.content)
+            inserted = store_document(session, provider_url, name, ref.url, response.content, evidence)
         session.execute(text("""
             INSERT INTO document_sync_state
                 (provider_url, source_url, updated_marker, etag, last_modified, checked_at)
