@@ -11,6 +11,8 @@ class Settings:
     aggregator_url: str
     timeout_seconds: float = 60.0
     requests_per_second: float = 5.0
+    scan_workers: int = 4
+    scan_batch_size: int = 100
 
 def load_settings(path: str | None = None) -> Settings:
     config_path = Path(path or os.environ.get("PATCHBEACON_CONFIG", "/etc/patchbeacon/config.toml"))
@@ -26,10 +28,17 @@ def load_settings(path: str | None = None) -> Settings:
     rate = float(csaf.get("requests_per_second", 5))
     if not 0 < rate <= 20:
         raise ValueError("HTTP request rate must be between 0 and 20 per second")
+    scheduling = config.get('scheduler', {})
+    workers = scheduling.get('workers', 4)
+    batch = scheduling.get('batch_size', 100)
+    if type(workers) is not int or not 1 <= workers <= 8:
+        raise ValueError('Scheduler workers must be 1..8')
+    if type(batch) is not int or not 1 <= batch <= 10000:
+        raise ValueError('Scheduler batch size must be 1..10000')
     return Settings(
         database_url=database_url,
         provider_metadata_url=csaf["provider_metadata_url"],
         aggregator_url=csaf["aggregator_url"],
         timeout_seconds=timeout,
-        requests_per_second=rate,
+        requests_per_second=rate, scan_workers=workers, scan_batch_size=batch,
     )
