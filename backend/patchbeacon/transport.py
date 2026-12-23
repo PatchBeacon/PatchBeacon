@@ -42,6 +42,7 @@ class PublicClient:
             last_error = None
             for address in public_addresses(hostname):
                 try:
+                    self.client.cookies.clear()
                     pinned = target.copy_with(host=address)
                     with self.client.stream("GET", pinned, headers=request_headers,
                                             extensions={"sni_hostname": hostname}) as response:
