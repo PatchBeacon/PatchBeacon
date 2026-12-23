@@ -24,6 +24,8 @@ from .repository_inventory import candidate, endpoint, paragraphs, NAME
 from .repository_trust import KeyVerifier, checked_digest, relative_url
 from .linux_versions import compare_versions
 from .transport import PublicClient
+from .internal_transport import InternalClient, private_networks, scoped_url
+from .repository_trust import FINGERPRINT
 
 INDEX_LIMIT = 128*1024*1024
 ARTIFACT_LIMIT = 64*1024*1024
@@ -237,7 +239,13 @@ def load_policy(path):
     if path is not None:
         with Path(path).open("rb") as stream:
             data = tomllib.load(stream)
-    policies = data.get("repositories",[])
+    policies = []
+    for section, visibility in (("repositories","external"),("external_repositories","external"),
+                                ("internal_repositories","internal")):
+        entries=data.get(section,[])
+        if not isinstance(entries,list) or not all(isinstance(p,dict) for p in entries):
+            raise ValueError("Invalid repository policy section")
+        policies.extend(dict(p,visibility=visibility) for p in entries)
     budget = data.get("max_artifacts",20)
     if not isinstance(budget,int) or not 0 <= budget <= 50 or not isinstance(policies,list) or len(policies)>MAX_REPOS:
         raise ValueError("Invalid live verification limits")
@@ -250,8 +258,20 @@ def load_policy(path):
             raise ValueError("Configure exactly one keyring or pinned key URL")
         if policy.get("key_url"):
             safe_base(policy["key_url"])
-        if not isinstance(policy["fingerprints"],list) or not 1<=int(policy.get("max_metadata_age_days",30))<=3650:
+        if (not isinstance(policy["fingerprints"],list) or not policy["fingerprints"]
+                or not all(isinstance(v,str) and FINGERPRINT.fullmatch(v.upper()) for v in policy["fingerprints"])
+                or not 1<=int(policy.get("max_metadata_age_days",30))<=3650):
             raise ValueError("Invalid trust policy")
+        if policy["visibility"]=="internal":
+            scoped_url(policy["base_url"])
+            private_networks(policy.get("allowed_cidrs"))
+            if not policy.get("keyring") or policy.get("key_url"):
+                raise ValueError("Internal repositories require a local pinned public key")
+        elif any(k in policy for k in ("allowed_cidrs","auth","password_file","token_file","ca_file","client_cert","client_key")):
+            raise ValueError("Internal transport options are forbidden for external repositories")
+        if "host_keys" in policy and (not isinstance(policy["host_keys"],list) or not policy["host_keys"]
+                or not all(isinstance(v,str) and v for v in policy["host_keys"])):
+            raise ValueError("Invalid host scope")
     builtin = data.get("builtin_docker",True)
     if not isinstance(builtin,bool):
         raise ValueError("builtin_docker must be a boolean")
@@ -260,8 +280,9 @@ def load_policy(path):
         raise ValueError("builtin_distribution must be a boolean")
     return policies,budget,builtin,official
 
-def matches_policy(policy,distro,repo):
-    return (policy["distribution"]==distro.id and policy["release"]==distro.release
+def matches_policy(policy,distro,repo,host_key=None):
+    return (("host_keys" not in policy or host_key in policy["host_keys"])
+            and policy["distribution"]==distro.id and policy["release"]==distro.release
             and policy.get("variant",distro.variant)==distro.variant
             and policy["repository_id"]==repo["id"] and repo.get("enabled") is True
             and not repo.get("trust_override")
@@ -312,7 +333,7 @@ def verify_artifact(client,policy,verifier,row,info,family):
     except Exception:
         raise ArtifactRejected("Downloaded bytes failed identity or integrity verification") from None
 
-def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60,rate=5,client_factory=PublicClient):
+def collect_live(distro,packages,report,policy_path,*,architecture="",host_key=None,timeout=60,rate=5,client_factory=PublicClient,internal_factory=InternalClient):
     policies,budget,builtin,official = load_policy(policy_path)
     now = datetime.now(timezone.utc)
     report.mode = "cache_and_live"
@@ -322,9 +343,16 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
     used = set()
     live_rows = []
     key_cache = {}
-    with client_factory(timeout,rate) as client:
+    with client_factory(timeout,rate) as public_client:
         for repo in report.repositories:
-            selected = [p for p in policies if matches_policy(p,distro,repo)]
+            selected = [p for p in policies if matches_policy(p,distro,repo,host_key)]
+            # A configured policy that does not apply to this host must not
+            # silently fall back to built-in trust for the same repository.
+            configured = any(matches_policy({k:v for k,v in p.items() if k!="host_keys"},distro,repo)
+                             for p in policies)
+            if not selected and configured:
+                repo["live_index_status"]="POLICY_HOST_SCOPE_MISMATCH"
+                continue
             if not selected and builtin:
                 known = docker_policy(distro,repo,architecture)
                 if known:
@@ -349,6 +377,9 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
             used.add(key)
             try:
                 with ExitStack() as stack:
+                    visibility=policy.get("visibility","external")
+                    client=stack.enter_context(internal_factory(policy,timeout,rate)) if visibility=="internal" else public_client
+                    repo["repository_visibility"]=visibility
                     keyring = policy.get("keyring")
                     if not keyring:
                         directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="patchbeacon-keys-")))
@@ -389,6 +420,7 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                         row.update(observation="live",checked_at=now.isoformat(),
                             metadata_trust="PINNED_SIGNATURE" if info["metadata_signed"] else "UNSIGNED_INDEX",
                             metadata_signers=info["signers"],metadata_date=info["metadata_date"],
+                            repository_visibility=visibility,
                             approved_fingerprints=sorted(verifier.pins),trust_source=policy.get("trust_source","administrator_policy"),
                             expected_digest=info["digest"],digest_algorithm=info["algorithm"],
                             artifact_status="NOT_CHECKED",artifact_signers=[],
