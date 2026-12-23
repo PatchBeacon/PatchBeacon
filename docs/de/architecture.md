@@ -51,3 +51,7 @@ WHERE s.status = 'known_affected';
 ```
 
 Eine vendor_fix-Remediation ist eine Aussage des Herausgebers, kein Nachweis dafür, dass ein Paket in einem bestimmten Linux-Repository verfügbar oder auf einem Host installiert ist. Paketmanager-spezifische Versionsvergleiche und die Zuordnung zu Hosts und Repositories folgen separat. Nicht-CVSS-Metriken bleiben im Originaldokument erhalten.
+
+## Repository Intelligence
+
+Host-Snapshots enthalten jetzt Repository-Scans, konfigurierte Quellen und Kandidaten aus dem Cache. Die Migrationen 0007/0008 speichern diese Beobachtungen unabhängig von CSAF und Herstellerdaten. Die Repository-Intelligence-Auswertung vergleicht paketmanagerspezifische Kandidaten mit CVE-Fixgrenzen, leitet aber weder die Betroffenheit eines Fremdpakets noch ein Live-Update allein aus einer passenden Cache-Version ab. Siehe [Linux-Monitoring](linux-monitoring.md).
