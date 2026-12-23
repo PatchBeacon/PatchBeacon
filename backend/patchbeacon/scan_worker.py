@@ -26,7 +26,11 @@ def main():
         terminate()
     settings=Settings(**data["settings"])
     host=HostConfig(**data["host"])
-    engine=make_engine(settings.database_url)
+    timeout=host.scan_timeout_seconds or settings.scan_timeout_seconds
+    engine=make_engine(settings.database_url,connect_args={
+        "application_name":f"patchbeacon-scan-{data['run_id']}",
+        "connect_timeout":min(timeout,10),
+        "options":f"-c statement_timeout={timeout*1000} -c lock_timeout=5000"})
     try:
         with engine.connect() as conn:
             execute_claimed(engine,conn,data["run_id"],host,settings)
