@@ -1,0 +1,967 @@
+// UI strings; upstream technical evidence is intentionally unchanged.
+export const strings = {
+  "skip": [
+    "Skip to content",
+    "Zum Inhalt springen"
+  ],
+  "tagline": [
+    "Linux security monitoring",
+    "Linux-Sicherheitsmonitoring"
+  ],
+  "language": [
+    "Language",
+    "Sprache"
+  ],
+  "theme": [
+    "Toggle theme",
+    "Design wechseln"
+  ],
+  "logout": [
+    "Sign out",
+    "Abmelden"
+  ],
+  "welcome": [
+    "Know what needs patching.",
+    "Wissen, wo Updates nötig sind."
+  ],
+  "intro": [
+    "Monitor Linux hosts, vulnerability evidence and trusted package availability from one place.",
+    "Linux-Hosts, Schwachstellen und vertrauenswürdige Paketverfügbarkeit zentral überwachen."
+  ],
+  "onprem": [
+    "Self-hosted. Agentless. Evidence-driven.",
+    "Selbst gehostet. Agentenlos. Nachweisbasiert."
+  ],
+  "login": [
+    "Sign in",
+    "Anmelden"
+  ],
+  "login_hint": [
+    "Use your local PatchBeacon account.",
+    "Melde dich mit deinem lokalen PatchBeacon-Konto an."
+  ],
+  "username": [
+    "Username",
+    "Benutzername"
+  ],
+  "password": [
+    "Password",
+    "Passwort"
+  ],
+  "workspace": [
+    "WORKSPACE",
+    "ARBEITSBEREICH"
+  ],
+  "selfhosted": [
+    "Self-hosted instance",
+    "Selbst gehostete Instanz"
+  ],
+  "close": [
+    "Close",
+    "Schließen"
+  ],
+  "preview": [
+    "Development preview — not a security guarantee.",
+    "Entwicklungsvorschau – keine Sicherheitsgarantie."
+  ],
+  "dashboard": [
+    "Overview",
+    "Übersicht"
+  ],
+  "dashboard_desc": [
+    "Latest observations from your monitored infrastructure.",
+    "Letzte Beobachtungen deiner überwachten Infrastruktur."
+  ],
+  "hosts": [
+    "Hosts",
+    "Hosts"
+  ],
+  "hosts_desc": [
+    "Manage monitored Linux systems and scan schedules.",
+    "Linux-Systeme und Scan-Intervalle verwalten."
+  ],
+  "findings": [
+    "CVE findings",
+    "CVE-Befunde"
+  ],
+  "findings_desc": [
+    "Search the latest stored findings across managed hosts.",
+    "Letzte gespeicherte Befunde aller verwalteten Hosts durchsuchen."
+  ],
+  "repositories": [
+    "Repositories",
+    "Paketquellen"
+  ],
+  "repositories_desc": [
+    "Inspect detected package sources and verified candidates by host.",
+    "Erkannte Paketquellen und verifizierte Kandidaten pro Host prüfen."
+  ],
+  "notifications": [
+    "Notifications",
+    "Benachrichtigungen"
+  ],
+  "notifications_desc": [
+    "Review security milestones and delivery attempts.",
+    "Sicherheitsereignisse und Zustellversuche ansehen."
+  ],
+  "users": [
+    "Users & roles",
+    "Benutzer & Rollen"
+  ],
+  "users_desc": [
+    "Manage local accounts and their instance-wide permissions.",
+    "Lokale Konten und instanzweite Berechtigungen verwalten."
+  ],
+  "audit": [
+    "Audit log",
+    "Audit-Protokoll"
+  ],
+  "audit_desc": [
+    "Administrative activity recorded by the backend.",
+    "Vom Backend protokollierte administrative Aktionen."
+  ],
+  "account": [
+    "My account",
+    "Mein Konto"
+  ],
+  "account_desc": [
+    "Session and password settings.",
+    "Sitzungs- und Passworteinstellungen."
+  ],
+  "refresh": [
+    "Refresh",
+    "Aktualisieren"
+  ],
+  "loading": [
+    "Loading…",
+    "Wird geladen…"
+  ],
+  "empty": [
+    "No records found.",
+    "Keine Einträge gefunden."
+  ],
+  "previous": [
+    "Previous",
+    "Zurück"
+  ],
+  "next": [
+    "Next",
+    "Weiter"
+  ],
+  "page": [
+    "Page",
+    "Seite"
+  ],
+  "back": [
+    "Back to hosts",
+    "Zurück zu Hosts"
+  ],
+  "save": [
+    "Save",
+    "Speichern"
+  ],
+  "cancel": [
+    "Cancel",
+    "Abbrechen"
+  ],
+  "saved": [
+    "Saved successfully.",
+    "Erfolgreich gespeichert."
+  ],
+  "error_network": [
+    "Cannot reach PatchBeacon. Check the API connection.",
+    "PatchBeacon ist nicht erreichbar. API-Verbindung prüfen."
+  ],
+  "error_auth": [
+    "Invalid credentials or expired session.",
+    "Ungültige Zugangsdaten oder abgelaufene Sitzung."
+  ],
+  "error_forbidden": [
+    "You do not have permission for this action.",
+    "Keine Berechtigung für diese Aktion."
+  ],
+  "error_conflict": [
+    "Conflicting change, busy resource or locally managed configuration.",
+    "Konflikt, belegte Ressource oder lokal verwaltete Konfiguration."
+  ],
+  "error_invalid": [
+    "Invalid input. Check the fields and local configuration.",
+    "Ungültige Eingabe. Felder und lokale Konfiguration prüfen."
+  ],
+  "error_limit": [
+    "Too many attempts. Try again later.",
+    "Zu viele Versuche. Später erneut versuchen."
+  ],
+  "error_missing": [
+    "Resource not found or no observation available.",
+    "Ressource oder Beobachtung nicht vorhanden."
+  ],
+  "error_generic": [
+    "Request failed.",
+    "Anfrage fehlgeschlagen."
+  ],
+  "session_expired": [
+    "Session ended. Please sign in again.",
+    "Sitzung beendet. Bitte erneut anmelden."
+  ],
+  "total_hosts": [
+    "Registered hosts",
+    "Registrierte Hosts"
+  ],
+  "enabled_hosts": [
+    "Enabled hosts",
+    "Aktive Hosts"
+  ],
+  "running_hosts": [
+    "Running scans",
+    "Laufende Scans"
+  ],
+  "queued_hosts": [
+    "Queued hosts",
+    "Vorgemerkte Hosts"
+  ],
+  "failed_hosts": [
+    "Failed scans",
+    "Fehlgeschlagene Scans"
+  ],
+  "partial_hosts": [
+    "Partial scans",
+    "Unvollständige Scans"
+  ],
+  "never_assessed_hosts": [
+    "Never assessed",
+    "Nie bewertet"
+  ],
+  "vulnerable_rule_observations": [
+    "Vulnerable observations",
+    "Verwundbare Regelbefunde"
+  ],
+  "unknown_rule_observations": [
+    "Unknown observations",
+    "Ungeklärte Regelbefunde"
+  ],
+  "coverage": [
+    "Scan coverage",
+    "Scan-Abdeckung"
+  ],
+  "coverage_note": [
+    "Latest stored rule observations, not unique CVEs or a current proof of safety. Missing or unknown findings are not evidence of remediation.",
+    "Letzte gespeicherte Regelbefunde, keine eindeutigen CVEs oder aktueller Sicherheitsnachweis. Fehlende oder ungeklärte Befunde beweisen keine Behebung."
+  ],
+  "recent_hosts": [
+    "Host status",
+    "Host-Status"
+  ],
+  "recent_events": [
+    "Recent events",
+    "Letzte Ereignisse"
+  ],
+  "view_all": [
+    "View all",
+    "Alle ansehen"
+  ],
+  "host_key": [
+    "Host ID",
+    "Host-ID"
+  ],
+  "hostname": [
+    "Hostname / IP",
+    "Hostname / IP"
+  ],
+  "ssh_user": [
+    "SSH user",
+    "SSH-Benutzer"
+  ],
+  "port": [
+    "SSH port",
+    "SSH-Port"
+  ],
+  "interval": [
+    "Interval (minutes)",
+    "Intervall (Minuten)"
+  ],
+  "timeout": [
+    "Timeout (seconds, optional)",
+    "Timeout (Sekunden, optional)"
+  ],
+  "identity_file": [
+    "SSH key alias",
+    "SSH-Schlüsseldatei"
+  ],
+  "known_hosts": [
+    "Known-hosts alias",
+    "Known-hosts-Datei"
+  ],
+  "live_policy": [
+    "Repository policy alias (optional)",
+    "Repository-Richtlinie (optional)"
+  ],
+  "integrity_limit": [
+    "Integrity check limit (optional)",
+    "Integritätsprüflimit (optional)"
+  ],
+  "upstream_release": [
+    "Kali Debian reference (optional)",
+    "Kali-Debian-Referenz (optional)"
+  ],
+  "cache_only": [
+    "Cache only (no live repository checks)",
+    "Nur Cache (keine Live-Prüfung)"
+  ],
+  "host_hint": [
+    "Use provisioned local basenames, not paths. Key files stay on the server. An empty timeout uses the scheduler default.",
+    "Lokal bereitgestellte Dateinamen statt Pfade verwenden. Schlüssel bleiben auf dem Server. Leeres Timeout nutzt den Scheduler-Standard."
+  ],
+  "add_host": [
+    "Add host",
+    "Host hinzufügen"
+  ],
+  "edit_host": [
+    "Edit host",
+    "Host bearbeiten"
+  ],
+  "host_status": [
+    "Scan status",
+    "Scan-Status"
+  ],
+  "enabled": [
+    "Enabled",
+    "Aktiv"
+  ],
+  "disabled": [
+    "Disabled",
+    "Deaktiviert"
+  ],
+  "enable": [
+    "Enable",
+    "Aktivieren"
+  ],
+  "disable": [
+    "Disable",
+    "Deaktivieren"
+  ],
+  "scan": [
+    "Request scan",
+    "Scan anfordern"
+  ],
+  "scan_queued": [
+    "Scan request queued.",
+    "Scan-Anforderung vorgemerkt."
+  ],
+  "queued": [
+    "Queued",
+    "Vorgemerkt"
+  ],
+  "next_scan": [
+    "Next scan",
+    "Nächster Scan"
+  ],
+  "last_scan": [
+    "Last scan",
+    "Letzter Scan"
+  ],
+  "last_assessment": [
+    "Last assessment",
+    "Letzte Bewertung"
+  ],
+  "actions": [
+    "Actions",
+    "Aktionen"
+  ],
+  "detail": [
+    "Details",
+    "Details"
+  ],
+  "history": [
+    "History",
+    "Historie"
+  ],
+  "assessments": [
+    "Assessments",
+    "Bewertungen"
+  ],
+  "packages": [
+    "Packages",
+    "Pakete"
+  ],
+  "integrity": [
+    "Installed integrity",
+    "Installierte Integrität"
+  ],
+  "candidate": [
+    "Candidate",
+    "Kandidat"
+  ],
+  "candidates": [
+    "Package candidates",
+    "Paketkandidaten"
+  ],
+  "distribution": [
+    "Distribution",
+    "Distribution"
+  ],
+  "release": [
+    "Release",
+    "Release"
+  ],
+  "time": [
+    "Time",
+    "Zeit"
+  ],
+  "trigger": [
+    "Trigger",
+    "Auslöser"
+  ],
+  "stage": [
+    "Stage",
+    "Phase"
+  ],
+  "error_code": [
+    "Error code",
+    "Fehlercode"
+  ],
+  "snapshot": [
+    "Snapshot",
+    "Snapshot"
+  ],
+  "assessment": [
+    "Assessment",
+    "Bewertung"
+  ],
+  "status": [
+    "Status",
+    "Status"
+  ],
+  "package": [
+    "Package",
+    "Paket"
+  ],
+  "architecture": [
+    "Architecture",
+    "Architektur"
+  ],
+  "version": [
+    "Version",
+    "Version"
+  ],
+  "installed_version": [
+    "Installed",
+    "Installiert"
+  ],
+  "fixed_version": [
+    "Fixed version",
+    "Fix-Version"
+  ],
+  "repository_fix": [
+    "Repository fix",
+    "Repository-Fix"
+  ],
+  "source": [
+    "Source",
+    "Quelle"
+  ],
+  "vendor": [
+    "Vendor",
+    "Hersteller"
+  ],
+  "cve": [
+    "CVE",
+    "CVE"
+  ],
+  "cve_filter": [
+    "CVE (optional)",
+    "CVE (optional)"
+  ],
+  "host_filter": [
+    "Host ID (optional)",
+    "Host-ID (optional)"
+  ],
+  "all": [
+    "All",
+    "Alle"
+  ],
+  "filter": [
+    "Filter",
+    "Filtern"
+  ],
+  "clear": [
+    "Clear",
+    "Zurücksetzen"
+  ],
+  "advisories": [
+    "CSAF advisories",
+    "CSAF-Meldungen"
+  ],
+  "timeline": [
+    "CVE timeline",
+    "CVE-Verlauf"
+  ],
+  "rule": [
+    "Rule evidence",
+    "Regelnachweis"
+  ],
+  "raw": [
+    "Technical details",
+    "Technische Details"
+  ],
+  "no_snapshot": [
+    "No completed inventory is available yet.",
+    "Noch kein gespeichertes Inventar vorhanden."
+  ],
+  "no_assessment": [
+    "No stored assessment is available yet.",
+    "Noch keine gespeicherte Bewertung vorhanden."
+  ],
+  "mode": [
+    "Scan mode",
+    "Scan-Modus"
+  ],
+  "issues": [
+    "Coverage issues",
+    "Abdeckungslücken"
+  ],
+  "repo_id": [
+    "Repository ID",
+    "Repository-ID"
+  ],
+  "visibility": [
+    "Visibility",
+    "Sichtbarkeit"
+  ],
+  "endpoint": [
+    "Endpoint",
+    "Endpunkt"
+  ],
+  "index_status": [
+    "Live index",
+    "Live-Index"
+  ],
+  "trust": [
+    "Trust",
+    "Vertrauen"
+  ],
+  "artifact": [
+    "Artifact",
+    "Paketdatei"
+  ],
+  "availability": [
+    "Availability",
+    "Verfügbarkeit"
+  ],
+  "external": [
+    "External",
+    "Extern"
+  ],
+  "internal": [
+    "Internal",
+    "Intern"
+  ],
+  "unclassified": [
+    "Unclassified",
+    "Nicht klassifiziert"
+  ],
+  "origin_hint": [
+    "Origin hint",
+    "Herkunftshinweis"
+  ],
+  "repo_note": [
+    "Repository signatures verify artifact integrity, not CVE applicability or target connectivity. Unknown sources are not automatically trusted.",
+    "Repository-Signaturen belegen Paketintegrität, nicht CVE-Anwendbarkeit oder Erreichbarkeit vom Zielhost. Unbekannten Quellen wird nicht automatisch vertraut."
+  ],
+  "select_host": [
+    "Select a host",
+    "Host auswählen"
+  ],
+  "select_snapshot": [
+    "Select a snapshot",
+    "Snapshot auswählen"
+  ],
+  "kind": [
+    "Event",
+    "Ereignis"
+  ],
+  "delivery": [
+    "Delivery",
+    "Zustellung"
+  ],
+  "channel": [
+    "Channel",
+    "Kanal"
+  ],
+  "attempts": [
+    "Attempts",
+    "Versuche"
+  ],
+  "actor": [
+    "Actor",
+    "Akteur"
+  ],
+  "action": [
+    "Action",
+    "Aktion"
+  ],
+  "target": [
+    "Target",
+    "Ziel"
+  ],
+  "role": [
+    "Role",
+    "Rolle"
+  ],
+  "admin": [
+    "Administrator",
+    "Administrator"
+  ],
+  "operator": [
+    "Operator",
+    "Operator"
+  ],
+  "viewer": [
+    "Viewer",
+    "Leseberechtigt"
+  ],
+  "add_user": [
+    "Add user",
+    "Benutzer hinzufügen"
+  ],
+  "edit_user": [
+    "Edit user",
+    "Benutzer bearbeiten"
+  ],
+  "new_password": [
+    "New password",
+    "Neues Passwort"
+  ],
+  "old_password": [
+    "Current password",
+    "Aktuelles Passwort"
+  ],
+  "optional_password": [
+    "New password (leave empty to keep)",
+    "Neues Passwort (leer = beibehalten)"
+  ],
+  "password_hint": [
+    "At least 12 characters. Role, password or account changes revoke existing sessions.",
+    "Mindestens 12 Zeichen. Rollen-, Passwort- oder Kontoänderungen widerrufen bestehende Sitzungen."
+  ],
+  "change_password": [
+    "Change password",
+    "Passwort ändern"
+  ],
+  "password_changed": [
+    "Password changed. Sign in again.",
+    "Passwort geändert. Bitte erneut anmelden."
+  ],
+  "confirm_disable": [
+    "Disable this host? History is retained.",
+    "Diesen Host deaktivieren? Die Historie bleibt erhalten."
+  ],
+  "configuration": [
+    "Configuration",
+    "Konfiguration"
+  ],
+  "config_note": [
+    "Trust keys and delivery credentials are provisioned locally by an administrator. This interface does not upload secrets or overwrite server configuration.",
+    "Vertrauensschlüssel und Versandzugangsdaten werden lokal administrativ bereitgestellt. Diese Oberfläche lädt keine Geheimnisse hoch und überschreibt keine Serverkonfiguration."
+  ],
+  "policy_config": [
+    "Repository policy template",
+    "Repository-Richtlinienvorlage"
+  ],
+  "notification_config": [
+    "Notification channel template",
+    "Benachrichtigungskanal-Vorlage"
+  ],
+  "copy": [
+    "Copy",
+    "Kopieren"
+  ],
+  "download": [
+    "Download TOML",
+    "TOML herunterladen"
+  ],
+  "copied": [
+    "Copied.",
+    "Kopiert."
+  ],
+  "template_note": [
+    "Review and merge the generated entry into the local configuration. This does not activate or replace any policy.",
+    "Erzeugten Eintrag prüfen und in die lokale Konfiguration übernehmen. Dies aktiviert oder ersetzt keine Richtlinie."
+  ],
+  "base_url": [
+    "HTTPS repository root",
+    "HTTPS-Repository-Wurzel"
+  ],
+  "match_url": [
+    "Configured endpoint",
+    "Konfigurierter Endpunkt"
+  ],
+  "suite": [
+    "Suite",
+    "Suite"
+  ],
+  "component": [
+    "Component",
+    "Komponente"
+  ],
+  "keyring": [
+    "Public signing key path",
+    "Öffentlicher Signaturschlüsselpfad"
+  ],
+  "fingerprints": [
+    "Primary fingerprints (comma-separated)",
+    "Primäre Fingerabdrücke (kommagetrennt)"
+  ],
+  "allowed_cidrs": [
+    "Approved private CIDRs",
+    "Freigegebene private CIDRs"
+  ],
+  "ca_file": [
+    "CA file (optional)",
+    "CA-Datei (optional)"
+  ],
+  "auth_mode": [
+    "Authentication",
+    "Authentifizierung"
+  ],
+  "none": [
+    "None",
+    "Keine"
+  ],
+  "basic": [
+    "Basic Auth",
+    "Basic Auth"
+  ],
+  "bearer": [
+    "Bearer token",
+    "Bearer-Token"
+  ],
+  "password_file": [
+    "Password file",
+    "Passwortdatei"
+  ],
+  "token_file": [
+    "Token file",
+    "Tokendatei"
+  ],
+  "type": [
+    "Type",
+    "Typ"
+  ],
+  "smtp": [
+    "Email (SMTP)",
+    "E-Mail (SMTP)"
+  ],
+  "webhook": [
+    "HTTPS webhook",
+    "HTTPS-Webhook"
+  ],
+  "from": [
+    "Sender",
+    "Absender"
+  ],
+  "to": [
+    "Recipient",
+    "Empfänger"
+  ],
+  "secret_file": [
+    "HMAC secret file",
+    "HMAC-Geheimnisdatei"
+  ],
+  "events": [
+    "Event types",
+    "Ereignistypen"
+  ],
+  "include_existing": [
+    "Include existing events",
+    "Vorhandene Ereignisse einbeziehen"
+  ],
+  "channel_id": [
+    "Channel ID",
+    "Kanal-ID"
+  ],
+  "url": [
+    "URL",
+    "URL"
+  ],
+  "generate": [
+    "Generate template",
+    "Vorlage erzeugen"
+  ],
+  "policy_file": [
+    "Local file: /etc/patchbeacon/repository-trust.toml",
+    "Lokale Datei: /etc/patchbeacon/repository-trust.toml"
+  ],
+  "notification_file": [
+    "Local file: /etc/patchbeacon/notifications.toml",
+    "Lokale Datei: /etc/patchbeacon/notifications.toml"
+  ],
+  "VULNERABLE": [
+    "Vulnerable",
+    "Verwundbar"
+  ],
+  "PATCHED": [
+    "Patched",
+    "Behoben"
+  ],
+  "NOT_AFFECTED": [
+    "Not affected",
+    "Nicht betroffen"
+  ],
+  "UNKNOWN": [
+    "Unknown",
+    "Unbekannt"
+  ],
+  "RUNNING": [
+    "Running",
+    "Läuft"
+  ],
+  "FAILED": [
+    "Failed",
+    "Fehlgeschlagen"
+  ],
+  "PARTIAL": [
+    "Partial",
+    "Unvollständig"
+  ],
+  "COMPLETED": [
+    "Completed",
+    "Abgeschlossen"
+  ],
+  "ABANDONED": [
+    "Abandoned",
+    "Abgebrochen"
+  ],
+  "PENDING": [
+    "Pending",
+    "Ausstehend"
+  ],
+  "DELIVERED": [
+    "Delivered",
+    "Zugestellt"
+  ],
+  "VERIFIED": [
+    "Verified",
+    "Verifiziert"
+  ],
+  "REJECTED": [
+    "Rejected",
+    "Abgelehnt"
+  ],
+  "FETCHED": [
+    "Fetched",
+    "Abgerufen"
+  ],
+  "CVE_CANDIDATE": [
+    "Possible CVE match",
+    "Möglicher CVE-Treffer"
+  ],
+  "CSAF_VENDOR_FIX_REPORTED": [
+    "Vendor fix reported",
+    "Hersteller-Fix gemeldet"
+  ],
+  "DISTRO_FIX_REPORTED": [
+    "Distribution fix reported",
+    "Distributions-Fix gemeldet"
+  ],
+  "REPOSITORY_PACKAGE_VERIFIED": [
+    "Repository package verified",
+    "Repository-Paket verifiziert"
+  ],
+  "REPOSITORY_FIX_AVAILABLE": [
+    "Applicable repository fix available",
+    "Anwendbarer Repository-Fix verfügbar"
+  ],
+  "VERIFIED_PACKAGE_AVAILABLE": [
+    "Verified package available",
+    "Verifiziertes Paket verfügbar"
+  ],
+  "FIX_VERSION_IN_CACHE": [
+    "Fix version in cache",
+    "Fix-Version im Cache"
+  ],
+  "FIX_VERSION_IN_LIVE_INDEX": [
+    "Fix version in live index",
+    "Fix-Version im Live-Index"
+  ],
+  "NO_MATCH_IN_CACHE": [
+    "No matching version in cache",
+    "Keine passende Version im Cache"
+  ],
+  "AVAILABLE": [
+    "Available",
+    "Verfügbar"
+  ],
+  "NOT_OBSERVED": [
+    "Not observed",
+    "Nicht beobachtet"
+  ],
+  "OBSERVED": [
+    "Observed",
+    "Beobachtet"
+  ],
+  "NO_DIFFERENCES_REPORTED": [
+    "No differences reported",
+    "Keine Abweichungen gemeldet"
+  ],
+  "DIFFERENCE_OR_UNREADABLE": [
+    "Difference or unreadable",
+    "Abweichung oder nicht lesbar"
+  ],
+  "NOT_CHECKED": [
+    "Not checked",
+    "Nicht geprüft"
+  ],
+  "NOT_VERIFIED": [
+    "Not verified",
+    "Nicht verifiziert"
+  ],
+  "CHECK_ERROR": [
+    "Check error",
+    "Prüffehler"
+  ],
+  "DOWNLOADED": [
+    "Downloaded",
+    "Heruntergeladen"
+  ],
+  "NOT_FOUND": [
+    "Not found",
+    "Nicht gefunden"
+  ],
+  "ACCESS_DENIED": [
+    "Access denied",
+    "Zugriff verweigert"
+  ],
+  "cache_only_status": [
+    "Cache only",
+    "Nur Cache"
+  ],
+  "cache_and_live": [
+    "Cache and live",
+    "Cache und Live"
+  ],
+  "manual": [
+    "Manual",
+    "Manuell"
+  ],
+  "scheduled": [
+    "Scheduled",
+    "Automatisch"
+  ],
+  "not_scanned": [
+    "Not scanned",
+    "Nicht gescannt"
+  ],
+  "DISTRIBUTION_DOMAIN_HINT": [
+    "Distribution domain hint",
+    "Distributions-Domänenhinweis"
+  ],
+  "EXTERNAL_OR_MIRROR": [
+    "External or mirror",
+    "Extern oder Spiegel"
+  ],
+  "UNKNOWN_OR_LOCAL": [
+    "Unknown or local",
+    "Unbekannt oder lokal"
+  ]
+};
