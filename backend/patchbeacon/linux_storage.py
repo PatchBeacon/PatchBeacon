@@ -38,7 +38,7 @@ def save_inventory(engine, host_key, inventory):
                           for i, p in enumerate(inventory.packages[offset:offset+1000], offset)])
     return rid
 
-def refresh_source(engine, client, name, url, parser):
+def refresh_source(engine, client, name, url, parser, *, archive=False):
     with engine.begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": LOCK_ID})
         state = conn.execute(text("""
@@ -65,7 +65,7 @@ def refresh_source(engine, client, name, url, parser):
             sid = state["snapshot_id"]
             count = 0
         else:
-            data = strict_json(response.content)
+            data = response.content if archive else strict_json(response.content)
             rows = iter(parser(data))
             first = next(rows, None)
             if first is None:
@@ -107,14 +107,14 @@ def refresh_source(engine, client, name, url, parser):
                    modified=response.headers.get("last-modified"), now=now))
         return count
 
-def synchronize_linux(settings):
+def synchronize_linux(settings, sources=None, *, archive=False):
     engine = make_engine(settings.database_url)
     errors = 0
     try:
         with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
-            for name, (url, parser) in SOURCES.items():
+            for name, (url, parser) in (SOURCES if sources is None else sources).items():
                 try:
-                    count = refresh_source(engine, client, name, url, parser)
+                    count = refresh_source(engine, client, name, url, parser, archive=archive)
                     LOG.info("Linux feed %s refreshed: %d inserted rules", name, count)
                 except Exception as exc:
                     errors += 1
