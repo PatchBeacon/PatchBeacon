@@ -15,7 +15,9 @@ from .database import make_engine
 from . import api_auth as auth
 from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, SchedulerBusy
 from .assessment_history import history, assessment_details, cve_history
-from .notifications import list_events
+from .notifications import list_events, load_channels
+from .repository_live import load_policy
+from .repository_inventory import endpoint
 from .repository_intelligence import load_report
 
 Role=Literal["admin","operator","viewer"]
@@ -358,6 +360,27 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 WHERE v.cve_id=:cve ORDER BY r.release_date DESC,r.id DESC
                 LIMIT :limit OFFSET :offset
             """),dict(cve=cve,limit=limit,offset=offset)).mappings()]
+
+    @router.get("/configuration/repositories")
+    def configured_repositories(p=Depends(admin)):
+        path=Path("/etc/patchbeacon/repository-trust.toml")
+        policies,budget,docker,official=load_policy(path if path.is_file() else None)
+        # Expose only selected non-secret metadata. No file paths, passwords,
+        # private URL paths, credential aliases or raw configuration.
+        rows=[dict(repository_id=x["repository_id"],visibility=x["visibility"],
+                   distribution=x["distribution"],release=x["release"],
+                   origin=endpoint(x["base_url"])["origin"],
+                   fingerprints=x["fingerprints"],host_keys=x.get("host_keys",[]))
+              for x in policies]
+        return dict(policies=rows,max_artifacts=budget,builtin_docker=docker,builtin_distribution=official)
+
+    @router.get("/configuration/notifications")
+    def configured_notifications(p=Depends(admin)):
+        channels=load_channels()
+        return [dict(id=c["id"],type=c["type"],language=c.get("language","en"),
+                     events=c["events"],host_keys=c.get("host_keys",[]),
+                     include_existing=c.get("include_existing",False))
+                for c in channels]
 
     @router.get("/notifications")
     def notifications(host_key:str|None=None,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
