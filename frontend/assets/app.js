@@ -132,14 +132,16 @@ function historyTables(data,key){
     panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
       data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
         number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),
-        link("#"+a.id,()=>go("host",{host_key:key,tab:"findings",assessment_id:a.id}))]))));
+        link("#"+a.id,()=>go("host",{host_key:key,tab:"findings",assessment_id:a.id,snapshot_id:a.snapshot_id}))]))));
   return box;
 }
 async function hostDetail(params){
   const key=params.host_key,tab=params.tab||"history",offset=params.offset||0;
   const history=await api(query(hostPath(key)+"/history",{limit:LIMIT,offset:tab==="history"?offset:0}));
   const latest=history.assessments[0],scan=history.scan_runs.find(r=>r.snapshot_id);
-  const assessmentId=params.assessment_id||latest?.id,snapshotId=params.snapshot_id||latest?.snapshot_id||scan?.snapshot_id;
+  const assessmentId=params.assessment_id||latest?.id;
+  const selected=history.assessments.find(a=>a.id===assessmentId);
+  const snapshotId=params.snapshot_id||selected?.snapshot_id||latest?.snapshot_id||scan?.snapshot_id;
   const change=(values)=>go("host",{host_key:key,tab,assessment_id:assessmentId,snapshot_id:snapshotId,...values});
   const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined})));
   if(tab==="history"){
@@ -197,7 +199,7 @@ async function findings(params){
   pager(content,offset,LIMIT,rows.length,o=>go("findings",{...params,offset:o}));return content;
 }
 function endpointText(repo){
-  return (repo.endpoints||[]).map(x=>[x.origin,x.path].filter(Boolean).join("")).join(", ")||"—";
+  return (repo.endpoints||[]).map(x=>x.origin||"—").join(", ")||"—";
 }
 async function repoReport(snapshotId){
   const r=await api("/snapshots/"+segment(snapshotId)+"/repositories");
