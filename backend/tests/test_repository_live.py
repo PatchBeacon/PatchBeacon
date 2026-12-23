@@ -4,13 +4,17 @@ from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
 import gzip
+import io
+import tarfile
+import base64
 import hashlib
 import subprocess
 import tempfile
 import unittest
 import httpx
 from patchbeacon.repository_trust import KeyVerifier, checked_digest, relative_url
-from patchbeacon.repository_live import apt_index, verify_artifact, collect_live
+from patchbeacon.repository_live import apt_index, verify_artifact, collect_live, pacman_index
+from patchbeacon.trust_catalog import docker_policy
 from patchbeacon.repository_inventory import RepositoryReport, apt_sources
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.repository_intelligence import RepositoryIntelligence
@@ -106,6 +110,41 @@ class TrustTests(unittest.TestCase):
             resources["https://packages.example/dists/bookworm/main/binary-amd64/Packages.gz"]+=b"x"
             with self.assertRaises(ValueError):
                 list(apt_index(client,policy,verifier,now))
+
+    def test_builtin_trust_is_scoped(self):
+        distro=detect_distribution("ID=debian\nVERSION_ID=12")
+        good=next(apt_sources("deb https://download.docker.com/linux/debian bookworm stable"))
+        bad=next(apt_sources("deb https://download.docker.com.evil.example/linux/debian bookworm stable"))
+        self.assertIsNotNone(docker_policy(distro,good,"x86_64"))
+        self.assertIsNone(docker_policy(distro,bad,"x86_64"))
+        self.assertIsNone(docker_policy(distro,dict(good,trust_override=True),"x86_64"))
+        self.assertIsNone(docker_policy(distro,dict(good,suite="trixie"),"x86_64"))
+
+    def test_pacman_signed_package_with_unsigned_database(self):
+        def archive(name,data):
+            output=io.BytesIO()
+            with tarfile.open(fileobj=output,mode="w:gz") as tar:
+                info=tarfile.TarInfo(name)
+                info.size=len(data)
+                tar.addfile(info,io.BytesIO(data))
+            return output.getvalue()
+        payload=archive(".PKGINFO",b"pkgname = example\npkgver = 1.0-2\narch = x86_64\n")
+        sig=base64.b64encode(self.gpg("--detach-sign",data=payload)).decode()
+        desc="\n".join(f"%{k}%\n{v}\n" for k,v in {
+            "NAME":"example","VERSION":"1.0-2","ARCH":"x86_64",
+            "FILENAME":"example.pkg.tar.gz","SHA256SUM":hashlib.sha256(payload).hexdigest(),
+            "CSIZE":len(payload),"PGPSIG":sig}.items()).encode()
+        base="https://packages.example/"
+        resources={base+"custom.db":archive("example-1.0-2/desc",desc),base+"example.pkg.tar.gz":payload}
+        policy=dict(base_url=base,repository_id="custom")
+        client=Client(resources)
+        with KeyVerifier(self.key,[self.fingerprint]) as verifier:
+            row,info=next(pacman_index(client,policy,verifier,datetime.now(timezone.utc)))
+            self.assertFalse(info["metadata_signed"])
+            self.assertEqual(verify_artifact(client,policy,verifier,row,info,"pacman")[0],"VERIFIED")
+            row["name"]="other"
+            with self.assertRaises(ValueError):
+                verify_artifact(client,policy,verifier,row,info,"pacman")
 
     def test_expired_index(self):
         now,repo,policy,resources=self.fixture(age=10)
