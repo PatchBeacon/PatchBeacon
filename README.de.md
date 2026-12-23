@@ -20,4 +20,4 @@ Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, Po
 
 ## Lizenz
 
-PatchBeacon steht unter der Source-Available Community License (SACL) v1.0. Private und kommerzielle interne Nutzung sowie interne Änderungen sind kostenlos gestattet. Unveränderte Versionen dürfen kostenlos weitergegeben werden. Die Weitergabe veränderter Versionen ist nicht gestattet. Für verbindliche Bedingungen gilt die englische [LICENSE](LICENSE).
+PatchBeacon steht unter der Source-Available Community License (SACL) v1.0. Private und kommerzielle interne Nutzung sowie interne Änderungen sind kostenlos gestattet. Unveränderte Versionen dürfen kostenlos weitergegeben werden. Die Weitergabe veränderter Versionen ist nicht gestattet. Für verbindliche Bedingungen gilt die englische [LICENSE](./license).
