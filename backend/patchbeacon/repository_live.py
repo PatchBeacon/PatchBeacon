@@ -61,8 +61,13 @@ def apt_index(client,policy,verifier,now):
     if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*",v) for v in (suite,component,arch)):
         raise ValueError("Unsupported APT suite/component/architecture")
     release_base = relative_url(base,"dists/"+suite)+"/"
-    inrelease = get(client,relative_url(release_base,"InRelease"),4*1024*1024)
-    content, signers = verifier.verify(inrelease)
+    inrelease = optional(client,relative_url(release_base,"InRelease"),4*1024*1024)
+    if inrelease is not None:
+        content, signers = verifier.verify(inrelease)
+    else:
+        release_bytes = get(client,relative_url(release_base,"Release"),4*1024*1024)
+        signature = get(client,relative_url(release_base,"Release.gpg"),2*1024*1024)
+        content, signers = verifier.verify(release_bytes,signature)
     release = next(paragraphs(content.decode("utf-8")))
     if suite not in (release.get("suite"),release.get("codename")):
         raise ValueError("APT release identity mismatch")
@@ -254,6 +259,8 @@ def load_policy(path):
             if key not in policy:
                 raise ValueError("Incomplete repository trust policy")
         safe_base(policy["base_url"])
+        if "key_urls" in policy:
+            raise ValueError("Explicit policies use keyring or one key_url")
         if bool(policy.get("keyring")) == bool(policy.get("key_url")):
             raise ValueError("Configure exactly one keyring or pinned key URL")
         if policy.get("key_url"):
@@ -368,7 +375,7 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",host_key=N
                 report.issues.append("live_policy_ambiguous")
                 continue
             policy = selected[0]
-            key = (repo["id"],policy["base_url"])
+            key = (repo["id"],policy["base_url"],policy.get("visibility","external"))
             if key in used:
                 continue
             if len(used)>=MAX_REPOS:
