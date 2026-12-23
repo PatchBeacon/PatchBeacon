@@ -121,6 +121,21 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
         self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
 
+    def test_initial_password_requires_replacement(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE api_users SET must_change_password=true WHERE username=:u"),{"u":self.admin})
+        self.assertTrue(self.client.get(self.base+"/auth/me",headers=self.a).json()["must_change_password"])
+        for path in ("/hosts","/overview","/users","/audit","/configuration/repositories","/openapi.json"):
+            self.assertEqual(self.client.get(self.base+path,headers=self.a).status_code,403)
+        self.assertEqual(self.client.post(self.base+"/auth/password",headers=self.a,
+            json=dict(old_password=self.password,new_password="Administrator")).status_code,400)
+        self.assertEqual(self.client.post(self.base+"/auth/password",headers=self.a,
+            json=dict(old_password=self.password,new_password="new-test-password-only")).status_code,200)
+        self.assertEqual(self.client.get(self.base+"/auth/me",headers=self.a).status_code,401)
+        fresh=self.login(self.admin,"new-test-password-only")
+        self.assertFalse(self.client.get(self.base+"/auth/me",headers=fresh).json()["must_change_password"])
+        self.assertEqual(self.client.get(self.base+"/hosts",headers=fresh).status_code,200)
+
     def test_session_hash_revocation_expiry_and_last_admin(self):
         token=self.v["Authorization"].split()[1]
         with self.engine.connect() as conn:
