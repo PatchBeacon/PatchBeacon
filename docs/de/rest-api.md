@@ -2,7 +2,7 @@
 
 [English](../en/rest-api.md)
 
-Die versionierte REST-API verwendet FastAPI und Uvicorn mit PostgreSQL-gestützten lokalen Konten und widerrufbaren Bearer-Sitzungen. Voraussetzung sind das aktuelle Backend und Migration 0012. Es gibt keine öffentliche Registrierung und kein Standardkonto.
+Die versionierte REST-API verwendet FastAPI und Uvicorn mit PostgreSQL-gestützten lokalen Konten und widerrufbaren Bearer-Sitzungen. Voraussetzung sind das aktuelle Backend und mindestens Migration 0013. Es gibt keine öffentliche Registrierung. Manuelle Installation hat kein Standardkonto; der [Ubuntu-Installer](ubuntu-installer.md) erzeugt auf leerer Datenbank Admin mit verpflichtendem Initialpasswortwechsel.
 
 ## Installation und erstes Administratorkonto
 
@@ -40,7 +40,7 @@ Die Rollen gelten für die gesamte Instanz. Host-/Gruppenrechte, SSO, MFA und LD
 
 POST /api/v1/auth/login erwartet JSON mit username und password und liefert access_token, token_type, expires_at und role. Das Token bei geschützten Anfragen im Header Authorization: Bearer TOKEN mitsenden. Keine Zugangsdaten in URLs oder Browser-Tokens in persistentem localStorage speichern. Das native Frontend hält Tokens ausschließlich im Arbeitsspeicher. Siehe [Weboberfläche](web-interface.md). Tokens bestehen aus 32 zufälligen Bytes, laufen nach acht Stunden ab und werden nur als SHA-256-Hash gespeichert. Passwörter verwenden Argon2id (64 MiB, drei Iterationen, Parallelität 2). Die Anmeldung begrenzt auf fünf Fehlversuche je bekanntem aktivem Konto in 15 Minuten und 60 Versuche pro Minute instanzweit. Erfolgreiche Anmeldung setzt den Kontozähler zurück. Das einfache Limit kann für vorübergehende Anmeldeblockaden missbraucht werden; API-Zugriff einschränken und gegebenenfalls zusätzliche Proxy-Schutzmaßnahmen vorsehen.
 
-POST /auth/logout widerruft das aktuelle Token. POST /auth/password erwartet old_password und new_password und widerruft bei Erfolg alle Sitzungen. Rollen-, Aktivierungs- oder Passwortänderungen widerrufen ebenfalls alle betroffenen Sitzungen. Bereits laufende Anfragen können nach einem Widerruf noch fertig werden. Der letzte aktive Administrator kann weder deaktiviert noch herabgestuft werden. Administrative Benutzer- und Hoständerungen sowie Scan-Aufträge werden mit Akteur, Aktion, Ziel und Zeit protokolliert, ohne Zugangsdaten.
+POST /auth/logout widerruft das aktuelle Token. POST /auth/password erwartet old_password und new_password und widerruft bei Erfolg alle Sitzungen. Rollen-, Aktivierungs- oder Passwortänderungen widerrufen ebenfalls alle betroffenen Sitzungen. Bereits laufende Anfragen können nach einem Widerruf noch fertig werden. Der letzte aktive Administrator kann weder deaktiviert noch herabgestuft werden. Benutzernamen unterscheiden Groß-/Kleinschreibung. Ein Installer-Konto mit ausstehendem Initialpasswortwechsel kann nur die eigene Sitzung ansehen, das Passwort ändern oder sich abmelden; alle anderen authentifizierten Endpunkte verweigern den Zugriff. Administrative Benutzer- und Hoständerungen sowie Scan-Aufträge werden mit Akteur, Aktion, Ziel und Zeit protokolliert, ohne Zugangsdaten.
 
 Das vollständige Schema ist authentifiziert über GET /api/v1/openapi.json abrufbar. Interaktive Swagger- und ReDoc-Seiten sind deaktiviert. Der öffentliche Health-Endpunkt zeigt nur einen statischen Status, keine Datenbankbereitschaft.
 
