@@ -28,10 +28,10 @@ def origin_hint(distribution, repo):
 
 def save_report(conn, snapshot_id, report, distribution):
     conn.execute(text("""
-        INSERT INTO linux_repository_scans(snapshot_id,mode,issues,installed_origins)
-        VALUES (:id,:mode,:issues,:origins)
-    """).bindparams(bindparam("issues",type_=JSONB),bindparam("origins",type_=JSONB)),
-        dict(id=snapshot_id,mode=report.mode,issues=report.issues,origins=report.installed_origins))
+        INSERT INTO linux_repository_scans(snapshot_id,mode,issues,installed_origins,installed_integrity)
+        VALUES (:id,:mode,:issues,:origins,:integrity)
+    """).bindparams(bindparam("issues",type_=JSONB),bindparam("origins",type_=JSONB),bindparam("integrity",type_=JSONB)),
+        dict(id=snapshot_id,mode=report.mode,issues=report.issues,origins=report.installed_origins,integrity=report.installed_integrity))
     repos = [dict(repo, origin_hint=origin_hint(distribution, repo)) for repo in report.repositories]
     q = text("""
         INSERT INTO linux_repositories(snapshot_id,ordinal,repository_id,details)
@@ -50,7 +50,7 @@ def save_report(conn, snapshot_id, report, distribution):
 
 def load_report(conn, snapshot_id):
     scan = conn.execute(text("""
-        SELECT observed_at,mode,issues,installed_origins FROM linux_repository_scans WHERE snapshot_id=:id
+        SELECT observed_at,mode,issues,installed_origins,installed_integrity FROM linux_repository_scans WHERE snapshot_id=:id
     """),{"id":snapshot_id}).mappings().one_or_none()
     if scan is None:
         return None
@@ -62,7 +62,7 @@ def load_report(conn, snapshot_id):
     """),{"id":snapshot_id}).scalars().all()
     return dict(observed_at=scan["observed_at"].isoformat(), mode=scan["mode"],
                 issues=scan["issues"],repositories=repositories,candidates=candidates,
-                installed_origins=scan["installed_origins"])
+                installed_origins=scan["installed_origins"],installed_integrity=scan["installed_integrity"])
 
 class RepositoryIntelligence:
     def __init__(self, distro, report, now=None):
