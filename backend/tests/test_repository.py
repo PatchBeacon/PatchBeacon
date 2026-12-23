@@ -156,10 +156,12 @@ class RepositoryDatabaseTests(unittest.TestCase):
             report = RepositoryReport(repositories=[{"id":"custom","enabled":True,"endpoints":[endpoint("https://packages.example/repo")]}],
                 candidates=[candidate("libssl3","amd64","1.0-2","custom",True,"openssl","1.0-2")],
                 installed_origins=[{"name":"libssl3","architecture":"amd64","version":"1.0-1","repository_id":"custom","kind":"cached_same_version"}])
+            report.installed_integrity = {"method":"native_local_metadata","checked":1,"results":[{"package_ordinal":0,"status":"NO_DIFFERENCES_REPORTED"}]}
             snapshot = save_inventory(engine,str(uuid4()),Inventory(distro,"x86_64","6.1",[package],report))
             with engine.connect() as conn:
                 loaded = load_report(conn,snapshot)
                 self.assertEqual(loaded["candidates"][0]["version"],"1.0-2")
+                self.assertEqual(loaded["installed_integrity"],report.installed_integrity)
                 self.assertEqual(loaded["installed_origins"][0]["repository_id"],"custom")
                 self.assertEqual(loaded["repositories"][0]["origin_hint"],"EXTERNAL_OR_MIRROR")
             result = assess_snapshot(engine,snapshot)
