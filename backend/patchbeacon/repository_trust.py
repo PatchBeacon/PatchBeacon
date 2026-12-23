@@ -115,8 +115,10 @@ class KeyVerifier:
         run("rpmkeys","--import",str(key))
         output = run("rpmkeys","--checksig","--verbose",str(package)).decode("ascii",errors="replace")
         # A digest-only RPM is not signed; reject weak SHA1/MD5 signatures.
-        if not re.search(r"(?im)^\s*.*signature.*(?:SHA256|SHA384|SHA512).*:\s*OK\s*$",output):
+        if not re.search(r"(?im)^\s*(?=[^\n]*signature)(?=[^\n]*(?:SHA256|SHA384|SHA512))[^\n]*:\s*OK\s*$",output):
             raise ValueError("RPM has no verified strong signature")
+        if not re.search(r"(?im)^\s*(?=[^\n]*payload)(?=[^\n]*digest)(?=[^\n]*(?:SHA256|SHA384|SHA512))[^\n]*:\s*OK\s*$",output):
+            raise ValueError("RPM has no verified strong payload digest")
         header = run("rpm","-qp","--qf","%{NAME}|%{EPOCHNUM}:%{VERSION}-%{RELEASE}|%{ARCH}",str(package)).decode()
         if header != f"{name}|{version}|{arch}":
             raise ValueError("RPM identity mismatch")
