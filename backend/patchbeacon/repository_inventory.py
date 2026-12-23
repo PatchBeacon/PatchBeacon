@@ -160,7 +160,7 @@ def rpm_candidates(raw):
         if len(fields) != 4:
             continue
         name, version, arch, repo = fields
-        if repo in ("@System","@commandline","installed") or not repo or arch in ("src","nosrc"):
+        if repo in ("@System","@commandline","installed","(none)","None","<unknown>","unknown") or not repo or arch in ("src","nosrc"):
             continue
         if version.startswith("(none):"):
             version = "0:" + version[7:]
@@ -245,6 +245,9 @@ def collect_repositories(run, distro, packages):
             return None
 
     names = sorted({p.name for p in packages if NAME.fullmatch(p.name)})
+    installed_by_version = {}
+    for pkg in packages:
+        installed_by_version.setdefault((pkg.name,pkg.version),[]).append(pkg)
     if distro.family == "deb":
         raw = attempt("apt_config_unavailable", ("sh","-c",APT_CONFIG))
         if raw is not None:
@@ -266,8 +269,8 @@ def collect_repositories(run, distro, packages):
             all_rows = list(apt_policy(policy, all_versions=True))
             candidates = [row for row in all_rows if row["selected"]]
             for row in all_rows:
-                for pkg in packages:
-                    if pkg.name == row["name"] and pkg.version == row["version"] and (pkg.architecture == row["architecture"] or pkg.architecture == "all"):
+                for pkg in installed_by_version.get((row["name"],row["version"]),[]):
+                    if pkg.architecture == row["architecture"] or pkg.architecture == "all":
                         report.installed_origins.append(dict(name=pkg.name,architecture=pkg.architecture,
                             version=pkg.version,repository_id=row["repository_id"],kind="cached_same_version"))
             details = attempt("apt_candidate_source_unavailable", ("apt-cache","-o","Dir::Cache::pkgcache=",
