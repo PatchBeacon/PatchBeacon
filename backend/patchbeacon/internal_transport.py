@@ -42,10 +42,12 @@ def secret(path):
         raise ValueError("Invalid credential")
     return value
 
-def local_file(value):
+def local_file(value, *, private=False):
     p=Path(value)
     if not p.is_absolute() or not p.is_file():
         raise ValueError("Absolute local certificate file required")
+    if private and (p.is_symlink() or p.stat().st_mode & 0o027):
+        raise ValueError("Client private key permissions invalid")
     return str(p)
 
 class InternalClient(PublicClient):
@@ -59,12 +61,15 @@ class InternalClient(PublicClient):
         if bool(policy.get("client_cert"))!=bool(policy.get("client_key")):
             raise ValueError("Both mTLS certificate and key required")
         if policy.get("client_cert"):
-            context.load_cert_chain(local_file(policy["client_cert"]),local_file(policy["client_key"]))
+            context.load_cert_chain(local_file(policy["client_cert"]),local_file(policy["client_key"],private=True))
         mode=policy.get("auth","none")
         auth=None
         headers={"User-Agent":"PatchBeacon/0.1.0","Accept-Encoding":"identity"}
         if mode=="basic":
-            auth=httpx.BasicAuth(policy["username"],secret(policy["password_file"]))
+            username=policy["username"]
+            if not isinstance(username,str) or not username or ":" in username or any(ord(c)<32 or ord(c)==127 for c in username):
+                raise ValueError("Invalid Basic Auth username")
+            auth=httpx.BasicAuth(username,secret(policy["password_file"]))
         elif mode=="bearer":
             headers["Authorization"]="Bearer "+secret(policy["token_file"])
         elif mode!="none":
