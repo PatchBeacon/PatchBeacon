@@ -1,0 +1,27 @@
+[Unit]
+Description=PatchBeacon Linux vendor security feed synchronization
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=patchbeacon
+Group=patchbeacon
+WorkingDirectory=/opt/patchbeacon/backend
+Environment=PATCHBEACON_CONFIG=/etc/patchbeacon/config.toml
+EnvironmentFile=-/etc/patchbeacon/database.env
+ExecStart=/opt/patchbeacon/.venv/bin/python -m patchbeacon sync-linux
+TimeoutStartSec=infinity
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
