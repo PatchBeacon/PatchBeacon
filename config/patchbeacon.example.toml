@@ -1,0 +1,9 @@
+# Copy to /etc/patchbeacon/config.toml and restrict file permissions.
+# Supply the real URL via PATCHBEACON_DATABASE_URL or edit the URL below.
+[database]
+url = "postgresql+psycopg://patchbeacon@localhost:5432/patchbeacon"
+
+[csaf]
+provider_metadata_url = "https://wid.cert-bund.de/.well-known/csaf/provider-metadata.json"
+aggregator_url = "https://wid.cert-bund.de/.well-known/csaf-aggregator/aggregator.json"
+timeout_seconds = 60
