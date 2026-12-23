@@ -11,6 +11,8 @@ from .linux_assessment import assess_snapshot
 from .osv_sources import OSV_SOURCES
 from .fedora_sources import synchronize_fedora
 from .ssh_inventory import SSHTarget, collect
+from .repository_intelligence import load_report
+from .release_policy import supported_release
 
 def main():
     parser = argparse.ArgumentParser(prog="patchbeacon")
@@ -37,6 +39,8 @@ def main():
     assess.add_argument("--snapshot-id", type=int, required=True)
     assess.add_argument("--evidence-file", type=Path, help="Optional verified per-package provenance and candidate evidence (JSON)")
     assess.add_argument("--upstream-release", help="Explicit Debian release for Kali reference-only cross-check")
+    repositories = commands.add_parser("repositories", help="Show repository observations for an inventory snapshot")
+    repositories.add_argument("--snapshot-id", type=int, required=True)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -49,7 +53,20 @@ def main():
         if args.command == "sync-osv":
             sources = {key: OSV_SOURCES[key] for key in args.source} if args.source else OSV_SOURCES
             return 1 if synchronize_linux(settings, sources, archive=True) else 0
+        if args.command == "repositories":
+            engine = make_engine(settings.database_url)
+            try:
+                with engine.connect() as conn:
+                    report = load_report(conn, args.snapshot_id)
+                if report is None:
+                    raise ValueError("No repository observation; scan the host again")
+                print(json.dumps(report, indent=2))
+            finally:
+                engine.dispose()
+            return 0
         if args.command == "sync-fedora":
+            if not supported_release("fedora", args.release):
+                raise ValueError("Unsupported Fedora release")
             synchronize_fedora(settings, args.release, args.arch, args.archived, args.repo_url)
             return 0
         if args.command == "assess-host":
@@ -71,6 +88,10 @@ def main():
             engine.dispose()
         logging.getLogger(__name__).info("Stored snapshot %d: %s %s, %d packages",
                 snapshot_id, inventory.distro.id, inventory.distro.release, len(inventory.packages))
+        if inventory.repository_report is not None:
+            report = inventory.repository_report
+            logging.getLogger(__name__).info("Repositories: %d; cached candidates: %d; issues: %d",
+                len(report.repositories), len(report.candidates), len(report.issues))
         return 0
     except Exception as exc:
         logging.getLogger(__name__).error("Command aborted (%s)", type(exc).__name__)
