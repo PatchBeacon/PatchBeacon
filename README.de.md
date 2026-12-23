@@ -19,6 +19,7 @@ Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, Po
 - [Live-Repository-Prüfung und Vertrauen](docs/de/repository-trust.md)
 - [Zentrale Host-Verwaltung und CVE-Befundhistorie](docs/de/managed-hosts.md)
 - [Notification Engine und Benachrichtigungskanäle](docs/de/notifications.md)
+- [REST-API und Benutzerverwaltung](docs/de/rest-api.md)
 
 ## KI-gestützte Entwicklung
 
