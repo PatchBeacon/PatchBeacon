@@ -8,6 +8,7 @@ from .sync import synchronize
 from .database import make_engine
 from .linux_storage import synchronize_linux, save_inventory
 from .linux_assessment import assess_snapshot
+from .osv_sources import OSV_SOURCES
 from .ssh_inventory import SSHTarget, collect
 
 def main():
@@ -15,7 +16,10 @@ def main():
     parser.add_argument("--config", help="Path to TOML configuration")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sync", help="Synchronize CSAF providers")
-    commands.add_parser("sync-linux", help="Synchronize supported Linux security feeds")
+    commands.add_parser("sync-linux", help="Synchronize Debian and Arch security feeds")
+    osv = commands.add_parser("sync-osv", help="Download and import public OSV archives locally")
+    osv.add_argument("--source", choices=sorted(OSV_SOURCES), action="append",
+                     help="Select one or more vendor archives; default: all")
     scan = commands.add_parser("scan-host", help="Collect a read-only SSH package inventory")
     scan.add_argument("--host", required=True)
     scan.add_argument("--user", required=True)
@@ -35,6 +39,9 @@ def main():
             return 1 if synchronize(settings).errors else 0
         if args.command == "sync-linux":
             return 1 if synchronize_linux(settings) else 0
+        if args.command == "sync-osv":
+            sources = {key: OSV_SOURCES[key] for key in args.source} if args.source else OSV_SOURCES
+            return 1 if synchronize_linux(settings, sources, archive=True) else 0
         if args.command == "assess-host":
             evidence = json.loads(args.evidence_file.read_text()) if args.evidence_file else {}
             if not isinstance(evidence, dict):
