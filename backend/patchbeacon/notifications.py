@@ -257,8 +257,8 @@ def dispatch(engine,channels,*,limit=100,sender=send):
                 break
     return counts
 
-def list_events(engine,*,host_key=None,limit=100):
-    if type(limit) is not int or not 1<=limit<=500:
+def list_events(engine,*,host_key=None,limit=100,offset=0):
+    if type(limit) is not int or not 1<=limit<=500 or type(offset) is not int or offset<0:
         raise ValueError("Invalid notification page size")
     with engine.connect() as conn:
         return [dict(r) for r in conn.execute(text("""
@@ -271,5 +271,5 @@ def list_events(engine,*,host_key=None,limit=100):
                 FROM notification_deliveries WHERE event_id=e.id
             ) d ON true
             WHERE CAST(:host AS text) IS NULL OR e.host_key=:host
-            ORDER BY e.id DESC LIMIT :limit
-        """),dict(host=host_key,limit=limit)).mappings()]
+            ORDER BY e.id DESC LIMIT :limit OFFSET :offset
+        """),dict(host=host_key,limit=limit,offset=offset)).mappings()]
