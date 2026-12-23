@@ -106,3 +106,10 @@ jobs:
           sudo systemctl restart apache2
       - name: Real browser frontend end-to-end smoke
         run: python tests/frontend_smoke.py
+      - name: Upload real browser screenshots (synthetic CI data)
+        uses: actions/upload-artifact@v4
+        with:
+          name: patchbeacon-web-preview
+          path: ${{ runner.temp }}/patchbeacon-ui/*.png
+          if-no-files-found: error
+          retention-days: 7
