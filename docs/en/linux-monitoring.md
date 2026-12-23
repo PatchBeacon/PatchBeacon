@@ -1,6 +1,6 @@
 # Linux monitoring (development preview)
 
-Target scope: Debian, Ubuntu, openSUSE, SLES, RHEL, Fedora, Arch, Manjaro, Kali, Rocky Linux and AlmaLinux; releases active since 2018, including discontinued releases where data is available. There is no CVE publication-year cutoff. Coverage depends on vendor archives and is not certified for every release.
+Target scope: Debian, Ubuntu, openSUSE, SLES, RHEL, Fedora, Arch, Manjaro, Kali, Rocky Linux and AlmaLinux; release series first published from 2018 onward, including discontinued releases where data is available. There is no CVE publication-year cutoff. See the [release matrix](supported-linux.md). Coverage depends on vendor archives and is not certified for every release.
 
 ## Data sources
 
