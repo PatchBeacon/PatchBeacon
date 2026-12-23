@@ -157,6 +157,32 @@ class TrustTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_artifact(client,policy,verifier,row,info,"pacman")
 
+    def test_internal_policy_uses_separate_client_and_detached_signature(self):
+        now,repo,policy,resources=self.fixture()
+        prefix="https://packages.example/dists/bookworm/"
+        signed=resources.pop(prefix+"InRelease")
+        with KeyVerifier(self.key,[self.fingerprint]) as verifier:
+            manifest,_=verifier.verify(signed)
+        resources[prefix+"Release"]=manifest
+        resources[prefix+"Release.gpg"]=self.gpg("--detach-sign",data=manifest)
+        policy.update(allowed_cidrs=["10.2.3.4/32"],host_keys=["server-01"])
+        path=self.root/"internal.toml"
+        path.write_text("max_artifacts = 1\n[[internal_repositories]]\n"+"\n".join(
+            f"{k} = {repr(v)}" for k,v in policy.items())+"\n")
+        distro=detect_distribution("ID=debian\nVERSION_ID=12")
+        pkg=Package("libexample","1.0-1","amd64","example","1.0-1")
+        report=RepositoryReport(repositories=[repo])
+        collect_live(distro,[pkg],report,path,architecture="x86_64",host_key="server-01",
+            client_factory=lambda *_:Client({}),internal_factory=lambda *_:Client(resources))
+        self.assertEqual(report.candidates[0]["artifact_status"],"VERIFIED")
+        self.assertEqual(report.candidates[0]["repository_visibility"],"internal")
+        self.assertEqual(report.repositories[0]["repository_visibility"],"internal")
+        denied=RepositoryReport(repositories=[dict(repo)])
+        collect_live(distro,[pkg],denied,path,architecture="x86_64",host_key="server-02",
+            client_factory=lambda *_:Client({}),internal_factory=lambda *_:Client({}))
+        self.assertFalse(denied.candidates)
+        self.assertEqual(denied.repositories[0]["live_index_status"],"POLICY_HOST_SCOPE_MISMATCH")
+
     def test_expired_index(self):
         now,repo,policy,resources=self.fixture(age=10)
         with KeyVerifier(self.key,[self.fingerprint]) as verifier:
