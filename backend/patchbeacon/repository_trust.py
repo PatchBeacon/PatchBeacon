@@ -48,12 +48,15 @@ class KeyVerifier:
             listing = self.gpg("--with-colons","--list-keys").stdout
             primaries = set()
             primary = False
+            invalid = False
             for line in listing.splitlines():
                 fields = line.decode("utf-8",errors="replace").split(":")
                 if fields[0] == "pub":
                     primary = True
+                    invalid = fields[1] in ("r","e","d","i")
                 elif fields[0] == "fpr" and primary:
-                    primaries.add(fields[9])
+                    if not invalid:
+                        primaries.add(fields[9])
                     primary = False
             if not self.pins <= primaries:
                 raise ValueError("Pinned public key absent")
