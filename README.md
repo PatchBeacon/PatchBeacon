@@ -21,6 +21,7 @@ The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, 
 - [Live repository verification and trust](docs/en/repository-trust.md)
 - [Managed hosts and CVE assessment history](docs/en/managed-hosts.md)
 - [Notification engine and channels](docs/en/notifications.md)
+- [REST API and user management](docs/en/rest-api.md)
 
 ## AI-assisted development
 
