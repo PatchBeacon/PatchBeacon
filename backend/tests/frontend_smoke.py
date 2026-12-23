@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -128,7 +129,7 @@ def main():
                         ("Primary fingerprints (comma-separated)","A"*40),("Approved private CIDRs","10.0.0.1/32")):
                         dialog.get_by_label(label,exact=True).fill(value)
                     dialog.get_by_role("button",name="Generate template",exact=True).click()
-                    expect(dialog.get_by_label("TOML",exact=True)).to_contain_text("[[internal_repositories]]")
+                    expect(dialog.get_by_label("TOML",exact=True)).to_have_value(re.compile(r"\[\[internal_repositories\]\]"))
                     dialog.get_by_role("button",name="Close",exact=True).click()
                     navigate(page,"Notifications")
                     expect(page.get_by_text("Possible CVE match",exact=True)).to_be_visible()
