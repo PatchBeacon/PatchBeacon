@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+from .repository_inventory import RepositoryReport, collect_repositories
 from .linux_inventory import COMMANDS, Distribution, Package, detect_distribution, parse_packages
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Inventory:
     architecture: str
     running_kernel: str
     packages: list[Package]
+    repository_report: RepositoryReport | None = None
 
 def run(target: SSHTarget, command: tuple[str, ...]) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}", target.hostname):
@@ -54,4 +56,5 @@ def collect(target: SSHTarget) -> Inventory:
     packages = parse_packages(distro.family, run(target, COMMANDS[distro.family]))
     if not packages:
         raise ValueError("Empty package inventory")
-    return Inventory(distro, architecture, kernel, packages)
+    repositories = collect_repositories(lambda command: run(target, command), distro, packages)
+    return Inventory(distro, architecture, kernel, packages, repositories)
