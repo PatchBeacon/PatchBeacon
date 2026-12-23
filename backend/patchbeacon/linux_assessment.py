@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from sqlalchemy import text
 from .linux_inventory import Distribution, Package
+from .release_policy import require_supported
 from .linux_versions import compare_versions
 from .package_matching import evaluate, Rule, Finding, Status, FixAvailability
 
@@ -21,6 +22,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             SELECT details FROM linux_inventory_snapshots WHERE id=:id
         """), {"id": snapshot_id}).scalar_one()
         distro = Distribution(**row)
+        require_supported(distro)
         parent, parent_release = ("arch", "rolling") if distro.id == "manjaro" else (
             ("debian", upstream_release) if distro.id == "kali" and upstream_release else ("", ""))
         total = conn.execute(text("""
