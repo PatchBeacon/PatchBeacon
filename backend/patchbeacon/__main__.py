@@ -13,7 +13,8 @@ from .fedora_sources import synchronize_fedora
 from .ssh_inventory import SSHTarget, collect, run
 from .installed_integrity import audit_inventory
 from .repository_intelligence import load_report
-from .repository_live import collect_live
+from .repository_live import collect_live, load_policy
+from .repository_trust import KeyVerifier
 from .release_policy import supported_release
 
 def main():
@@ -47,10 +48,29 @@ def main():
     assess.add_argument("--upstream-release", help="Explicit Debian release for Kali reference-only cross-check")
     repositories = commands.add_parser("repositories", help="Show repository observations for an inventory snapshot")
     repositories.add_argument("--snapshot-id", type=int, required=True)
+    trust = commands.add_parser("check-repository-policy", help="Validate local repository trust configuration without networking")
+    trust.add_argument("--policy", type=Path, default=Path("/etc/patchbeacon/repository-trust.toml"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
+        if args.command == "check-repository-policy":
+            policies,budget,builtin,official = load_policy(args.policy)
+            summary=[]
+            for policy in policies:
+                status="REMOTE_KEY_NOT_FETCHED"
+                if policy.get("keyring"):
+                    with KeyVerifier(policy["keyring"],policy["fingerprints"]):
+                        status="LOCAL_KEY_VERIFIED"
+                if policy["visibility"]=="internal":
+                    from .internal_transport import InternalClient
+                    with InternalClient(policy):
+                        pass
+                summary.append(dict(repository_id=policy["repository_id"],visibility=policy["visibility"],
+                                    key_status=status,distribution=policy["distribution"],release=policy["release"]))
+            print(json.dumps(dict(policies=summary,max_artifacts=budget,builtin_docker=builtin,
+                                  builtin_distribution=official),indent=2))
+            return 0
         settings = load_settings(args.config)
         if args.command == "sync":
             return 1 if synchronize(settings).errors else 0
