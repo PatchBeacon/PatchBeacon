@@ -12,6 +12,7 @@ platform for Linux infrastructures.
 
 The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, a configurable BSI CERT-Bund and aggregator connection, immutable revision storage, and a 30-minute systemd timer. The project now includes Linux host scanning, repository intelligence, notifications, a versioned REST API and a bilingual Apache web interface. It is not production-ready yet.
 
+- [Automated Ubuntu Server 26.04 installer](docs/en/ubuntu-installer.md)
 - [Installation and configuration](docs/en/installation.md)
 - [Backend architecture](docs/en/architecture.md)
 - [German documentation](docs/de/installation.md)
