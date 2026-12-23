@@ -69,3 +69,7 @@ Migration 0011 adds a deduplicated event ledger, channel enrollment and a durabl
 ## API and supervised worker isolation
 
 Migration 0012 adds optional per-host deadlines, durable scan requests, local users, hashed sessions, login limits and administrative audit entries. The scheduler supervises dedicated Linux process groups, with a default 600-second host deadline. FastAPI exposes versioned JSON routes with global admin/operator/viewer roles; Uvicorn binds to loopback behind Apache HTTPS. API requests queue scans instead of executing SSH. See [REST API](rest-api.md).
+
+## Native frontend
+
+The static HTML/CSS/JavaScript module frontend is served by Apache on the same HTTPS origin as /api/v1. Runtime language and theme selection require no build service. Bearer sessions live in browser memory only. API RBAC remains authoritative. See [web interface](web-interface.md).
