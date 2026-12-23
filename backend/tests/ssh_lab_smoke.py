@@ -2,6 +2,7 @@
 import argparse
 import tempfile
 from patchbeacon.repository_live import collect_live
+from patchbeacon.installed_integrity import audit_inventory
 from pathlib import Path
 from patchbeacon.ssh_inventory import SSHTarget, collect, run
 
@@ -27,6 +28,10 @@ def main():
     print(f"SSH_OK distro={inventory.distro.id} release={inventory.distro.release} "
           f"packages={len(inventory.packages)} repositories={len(report.repositories)} "
           f"candidates={len(report.candidates)} issues={','.join(report.issues) or 'none'}",flush=True)
+    audit=audit_inventory(lambda command: run(target,command), inventory.distro,inventory.packages,3)
+    assert audit["checked"]==3
+    assert any(r["status"]!="UNKNOWN" for r in audit["results"]), audit
+    print(f"LOCAL_INTEGRITY_OK method={audit['method']} checked={audit['checked']} statuses={','.join(r['status'] for r in audit['results'])}",flush=True)
     # Repository configuration success is not a full cache coverage assertion.
     if report.issues:
         print("PARTIAL_CACHE_OBSERVATION",flush=True)
