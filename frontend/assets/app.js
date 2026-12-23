@@ -233,7 +233,35 @@ async function repositories(params){
     h.host_key,pill(statusOf(h)),dash(h.last_snapshot_id),button("repositories",()=>go("host",{host_key:h.host_key,tab:"repositories",snapshot_id:h.last_snapshot_id}),
       "secondary",!h.last_snapshot_id)])));
   pager(content,offset,LIMIT,rows.length,o=>go("repositories",{offset:o}));
-  return el("div",{},content,admin()?panel("configuration",el("p",{class:"form-hint"},t("config_note")),button("policy_config",()=>showModal("policy_config",repositoryTemplate()),"")):null);
+  return el("div",{},content,admin()?await repositoryConfiguration():null);
+}
+async function repositoryConfiguration(){
+  const p=panel("configuration",el("p",{class:"form-hint"},t("config_note")),
+    button("policy_config",()=>showModal("policy_config",repositoryTemplate()),""));
+  try{
+    const c=await api("/configuration/repositories");
+    p.append(el("p",{class:"form-hint"},t("policy_file")),
+      kv([["max_artifacts",number(c.max_artifacts)],["builtin_docker",pill(c.builtin_docker?"enabled":"disabled")],
+        ["builtin_distribution",pill(c.builtin_distribution?"enabled":"disabled")]]));
+    for(const scope of ["internal","external"]){
+      p.append(el("h3",{},t(scope)),table(["repo_id","distribution","release","endpoint","fingerprints","hosts"],
+        c.policies.filter(x=>x.visibility===scope).map(x=>[x.repository_id,x.distribution,x.release,x.origin,
+          (x.fingerprints||[]).join(", "),(x.host_keys||[]).join(", ")||t("all")])));
+    }
+  }catch(e){p.append(el("p",{class:"notice warning"},e.message));}
+  return p;
+}
+async function notificationConfiguration(){
+  const p=panel("configuration",el("p",{class:"form-hint"},t("config_note")),
+    button("notification_config",()=>showModal("notification_config",notificationTemplate()),""));
+  try{
+    const channels=await api("/configuration/notifications");
+    p.append(el("p",{class:"form-hint"},t("notification_file")),
+      table(["channel_id","type","language","events","hosts","include_existing"],channels.map(c=>[
+        c.id,t(c.type),c.language,(c.events||[]).map(t).join(", "),(c.host_keys||[]).join(", ")||t("all"),
+        pill(c.include_existing?"enabled":"disabled")])));
+  }catch(e){p.append(el("p",{class:"notice warning"},e.message));}
+  return p;
 }
 function eventTable(rows,compact=false){
   return table(compact?["time","kind","cve"]:["time","host_key","kind","cve","delivery","detail"],rows.map(e=>{
@@ -248,8 +276,7 @@ async function notifications(params){
   const filter=el("form",{class:"toolbar"},field("host_key","host_filter",params.host_key||"",{maxlength:128}),el("button",{type:"submit"},t("filter")));
   filter.addEventListener("submit",e=>{e.preventDefault();go("notifications",{host_key:val(filter,"host_key"),offset:0});});
   const content=panel(null,filter,eventTable(rows));pager(content,offset,LIMIT,rows.length,o=>go("notifications",{...params,offset:o}));
-  return el("div",{},content,admin()?panel("configuration",el("p",{class:"form-hint"},t("config_note")),
-    button("notification_config",()=>showModal("notification_config",notificationTemplate()),"")):null);
+  return el("div",{},content,admin()?await notificationConfiguration():null);
 }
 const roles=["admin","operator","viewer"].map(x=>[x,x]);
 function userForm(user=null){
