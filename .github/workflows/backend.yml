@@ -88,6 +88,10 @@ jobs:
           sudo cp -a frontend/. /var/www/patchbeacon/
           sudo chmod -R a+rX /var/www/patchbeacon
           sudo a2enmod ssl proxy proxy_http headers
+          # Disposable CI VM only: reserve exactly the test HTTPS socket.
+          # Other services on Ubuntu 26.04 runners may occupy 80/443.
+          sudo a2dissite 000-default default-ssl || true
+          printf '# Listeners defined by the isolated test site\n' | sudo tee /etc/apache2/ports.conf >/dev/null
           sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
             -keyout /etc/ssl/private/patchbeacon-ci.key -out /etc/ssl/certs/patchbeacon-ci.crt
