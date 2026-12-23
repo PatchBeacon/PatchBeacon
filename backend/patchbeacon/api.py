@@ -233,6 +233,47 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
     def hosts(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
         return list_hosts(engine,limit=limit,offset=offset)
 
+    @router.get("/hosts/{host_key}/config")
+    def read_host_config(host_key:str,p=Depends(admin)):
+        with engine.connect() as conn:
+            row=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:h"),
+                {"h":host_key}).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404,"Unknown managed host")
+        result={key:row[key] for key in HostInput.model_fields}
+        # Never disclose paths or allow CLI-provisioned paths outside the
+        # approved directories to be silently replaced by the browser.
+        for key,root in (("identity_file",ssh_root),("known_hosts",ssh_root),("live_policy",policy_root)):
+            value=result[key]
+            if value is not None:
+                name=Path(value).name
+                try:
+                    if Path(approved_file(root,name))!=Path(value):
+                        raise ValueError("Path outside approved directory")
+                except ValueError:
+                    raise HTTPException(409,"Host requires local configuration") from None
+                result[key]=name
+        return result
+
+    @router.get("/findings")
+    def findings(cve:str|None=None,host_key:str|None=None,status:Status|None=None,
+                 limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        if cve is not None and not CVE.fullmatch(cve):
+            raise ValueError("Invalid CVE")
+        with engine.connect() as conn:
+            rows=conn.execute(text("""
+                SELECT h.host_key,a.id AS assessment_id,a.assessed_at,f.details
+                FROM managed_hosts h
+                JOIN LATERAL (SELECT id,assessed_at FROM host_assessments
+                    WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
+                JOIN host_assessment_findings f ON f.assessment_id=a.id
+                WHERE (CAST(:host AS text) IS NULL OR h.host_key=:host)
+                  AND (CAST(:cve AS text) IS NULL OR f.cve=:cve)
+                  AND (CAST(:status AS text) IS NULL OR f.status=:status)
+                ORDER BY h.host_key,f.ordinal LIMIT :limit OFFSET :offset
+            """),dict(host=host_key,cve=cve,status=status,limit=limit,offset=offset)).mappings()
+            return [dict(r) for r in rows]
+
     @router.post("/hosts/{host_key}",status_code=201)
     def add_host(host_key:str,body:HostInput,p=Depends(admin)):
         register_host(engine,host_config(host_key,body),actor=p["username"])
