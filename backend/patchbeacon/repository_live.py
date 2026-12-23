@@ -250,7 +250,7 @@ def load_policy(path):
         entries=data.get(section,[])
         if not isinstance(entries,list) or not all(isinstance(p,dict) for p in entries):
             raise ValueError("Invalid repository policy section")
-        policies.extend(dict(p,visibility=visibility) for p in entries)
+        policies.extend(dict(p,visibility=visibility,trust_source="administrator_policy") for p in entries)
     budget = data.get("max_artifacts",20)
     if not isinstance(budget,int) or not 0 <= budget <= 50 or not isinstance(policies,list) or len(policies)>MAX_REPOS:
         raise ValueError("Invalid live verification limits")
@@ -274,6 +274,15 @@ def load_policy(path):
             private_networks(policy.get("allowed_cidrs"))
             if not policy.get("keyring") or policy.get("key_url"):
                 raise ValueError("Internal repositories require a local pinned public key")
+            mode=policy.get("auth","none")
+            if mode not in ("none","basic","bearer"):
+                raise ValueError("Unsupported internal authentication")
+            if mode=="basic" and not all(policy.get(k) for k in ("username","password_file")):
+                raise ValueError("Basic authentication requires username and password file")
+            if mode=="bearer" and not policy.get("token_file"):
+                raise ValueError("Bearer authentication requires token file")
+            if bool(policy.get("client_cert"))!=bool(policy.get("client_key")):
+                raise ValueError("Both mTLS certificate and key required")
         elif any(k in policy for k in ("allowed_cidrs","auth","password_file","token_file","ca_file","client_cert","client_key")):
             raise ValueError("Internal transport options are forbidden for external repositories")
         if "host_keys" in policy and (not isinstance(policy["host_keys"],list) or not policy["host_keys"]
