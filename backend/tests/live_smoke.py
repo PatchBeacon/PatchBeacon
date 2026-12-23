@@ -32,7 +32,7 @@ def main():
                 assert not import_document(*args), "Duplicate revision was accepted"
             with Session(engine) as session:
                 revision = session.scalars(select(AdvisoryRevision)).one()
-                assert revision.checksum_algorithm and revision.signing_fingerprint
+                assert revision.checksum_algorithm and revision.signing_fingerprint and revision.primary_fingerprint
                 print(f"Stored and verified CSAF revision {revision.version}", flush=True)
     finally:
         engine.dispose()
