@@ -1,13 +1,26 @@
-"""Bounded HTTPS transport for untrusted CSAF endpoints."""
+"""Bounded HTTPS transport with public-IP pinning."""
 import ipaddress
 import socket
 from urllib.parse import urljoin, urlsplit
 import httpx
 from .discovery import https_url
 
+def public_addresses(hostname):
+    addresses = list(dict.fromkeys(a[4][0] for a in
+        socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)))
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None):
+            raise ValueError("Non-public destination rejected")
+    if not addresses:
+        raise ValueError("No public destination found")
+    return addresses
+
 class PublicClient:
     def __init__(self, timeout: float = 60):
+        # Do not reuse a TLS connection for different names sharing an IP address.
         self.client = httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
+                                   limits=httpx.Limits(max_keepalive_connections=0),
                                    headers={"User-Agent": "PatchBeacon/0.1.0", "Accept-Encoding": "identity"})
 
     def __enter__(self):
@@ -19,24 +32,37 @@ class PublicClient:
     def get(self, url: str, *, headers=None, max_bytes=128 * 1024 * 1024):
         for _ in range(6):
             parsed = urlsplit(https_url(url))
-            if parsed.port not in (None, 443):
-                raise ValueError("Only HTTPS port 443 is permitted")
-            addresses = socket.getaddrinfo(parsed.hostname, 443, type=socket.SOCK_STREAM)
-            if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
-                raise ValueError("Non-public destination rejected")
-            # DNS is resolved again by HTTPX; deployment must enforce egress ACLs.
-            with self.client.stream("GET", url, headers=headers) as response:
-                if response.status_code in (301, 302, 303, 307, 308):
-                    url = urljoin(url, response.headers["location"])
-                    continue
-                if response.status_code == 304:
-                    return httpx.Response(304, headers=response.headers, request=response.request)
-                response.raise_for_status()
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        raise ValueError("Response exceeds configured safety limit")
-                return httpx.Response(response.status_code, headers=response.headers,
-                                      content=bytes(body), request=response.request)
+            if parsed.port not in (None, 443) or any(c.isspace() or ord(c) < 32 for c in url):
+                raise ValueError("Invalid public HTTPS URL")
+            target = httpx.URL(url)
+            hostname = target.raw_host.decode("ascii")
+            request_headers = httpx.Headers(headers)
+            request_headers["Host"] = target.netloc.decode("ascii")
+            redirect = None
+            last_error = None
+            for address in public_addresses(hostname):
+                try:
+                    pinned = target.copy_with(host=address)
+                    with self.client.stream("GET", pinned, headers=request_headers,
+                                            extensions={"sni_hostname": hostname}) as response:
+                        if response.status_code in (301, 302, 303, 307, 308):
+                            redirect = urljoin(url, response.headers["location"])
+                            break
+                        if response.status_code != 304:
+                            response.raise_for_status()
+                        body = bytearray()
+                        for chunk in response.iter_bytes():
+                            body.extend(chunk)
+                            if len(body) > max_bytes:
+                                raise ValueError("Response exceeds configured safety limit")
+                        clean_headers = httpx.Headers(response.headers)
+                        for key in ("content-encoding", "content-length", "transfer-encoding"):
+                            clean_headers.pop(key, None)
+                        return httpx.Response(response.status_code, headers=clean_headers,
+                                              content=bytes(body), request=httpx.Request("GET", url))
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    last_error = exc
+            if redirect is None:
+                raise last_error or ValueError("Unable to connect")
+            url = redirect
         raise ValueError("Too many redirects")
