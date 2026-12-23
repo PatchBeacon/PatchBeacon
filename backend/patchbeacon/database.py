@@ -48,5 +48,5 @@ class RevisionVulnerability(Base):
     cve_id: Mapped[str | None] = mapped_column(Text, index=True)
     details: Mapped[dict] = mapped_column(JSONB)
 
-def make_engine(database_url: str):
-    return create_engine(database_url, pool_pre_ping=True)
+def make_engine(database_url: str, **kwargs):
+    return create_engine(database_url, pool_pre_ping=True, **kwargs)
