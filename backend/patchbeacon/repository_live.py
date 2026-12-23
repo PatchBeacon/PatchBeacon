@@ -174,6 +174,49 @@ def pacman_index(client,policy,verifier,now):
                 size=int(fields["CSIZE"]),signers=signers,metadata_signed=bool(signers),
                 metadata_date=None,signature=fields.get("PGPSIG"))
 
+def verify_deb_identity(payload,row):
+    """Read only the Debian ar control archive; never execute maintainer scripts."""
+    if not payload.startswith(b"!<arch>\n"):
+        raise ValueError("Invalid Debian package archive")
+    offset=8
+    control=None
+    version=None
+    members=0
+    while offset<len(payload):
+        members+=1
+        if members>32 or offset+60>len(payload):
+            raise ValueError("Invalid Debian ar member")
+        header=payload[offset:offset+60]
+        if header[58:60]!=b"`\n":
+            raise ValueError("Invalid Debian ar header")
+        name=header[:16].decode("ascii").strip().rstrip("/")
+        size=int(header[48:58].decode("ascii").strip())
+        start=offset+60
+        if size<0 or start+size>len(payload):
+            raise ValueError("Invalid Debian ar member size")
+        if name=="debian-binary":
+            version=payload[start:start+size]
+        elif name in ("control.tar","control.tar.gz","control.tar.xz","control.tar.zst","control.tar.bz2"):
+            if control is not None or size>4*1024*1024:
+                raise ValueError("Invalid Debian control archive")
+            control=payload[start:start+size]
+        offset=start+size+(size%2)
+    if version!=b"2.0\n" or control is None:
+        raise ValueError("Incomplete Debian package")
+    for archive,member in tar_members(control):
+        if member.name not in ("control","./control") or member.size>1024*1024:
+            continue
+        fields=next(paragraphs(archive.extractfile(member).read().decode("utf-8")))
+        if (fields.get("package"),fields.get("version"),fields.get("architecture")) != (
+                row["name"],row["version"],row["architecture"]):
+            raise ValueError("Debian package identity mismatch")
+        if row.get("source_name"):
+            source=re.fullmatch(r"([A-Za-z0-9.+-]+)(?: \\(([^()]+)\\))?",fields.get("source",row["name"]))
+            if not source or (source[1],source[2] or row["version"])!=(row["source_name"],row["source_version"]):
+                raise ValueError("Debian source identity mismatch")
+        return
+    raise ValueError("Debian control metadata missing")
+
 def verify_pacman_identity(payload,row):
     for archive,member in tar_members(payload):
         if member.name not in (".PKGINFO","./.PKGINFO") or member.size>1024*1024:
@@ -235,6 +278,7 @@ def verify_artifact(client,policy,verifier,row,info,family):
     if family=="deb":
         if not info["metadata_signed"]:
             raise ValueError("Unsigned APT metadata")
+        verify_deb_identity(payload,row)
         return "VERIFIED",info["signers"]
     if family=="rpm":
         verifier.verify_rpm(payload,row["name"],row["version"],row["architecture"])
