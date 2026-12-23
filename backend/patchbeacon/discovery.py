@@ -4,7 +4,10 @@ import httpx
 
 def https_url(value: str) -> str:
     parsed = urlsplit(value)
-    if (len(value) > 1024 or any(c.isspace() or ord(c) < 32 for c in value)\n            or parsed.scheme != "https" or not parsed.hostname\n            or parsed.username is not None or parsed.password is not None\n            or parsed.fragment or parsed.port not in (None, 443)):
+    if (len(value) > 1024 or any(c.isspace() or ord(c) < 32 for c in value)
+            or parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.fragment or parsed.port not in (None, 443)):
         raise ValueError("Expected an HTTPS URL without credentials or fragment")
     return value
 
