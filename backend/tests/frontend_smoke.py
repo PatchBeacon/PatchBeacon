@@ -1,0 +1,174 @@
+"""Disposable CI browser smoke: Apache -> Uvicorn -> PostgreSQL 18."""
+from datetime import datetime, timezone
+from pathlib import Path
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import httpx
+from playwright.sync_api import sync_playwright, expect
+from sqlalchemy import text
+from patchbeacon.api_auth import create_user
+from patchbeacon.assessment_history import persist_assessment
+from patchbeacon.database import make_engine
+
+BASE="https://127.0.0.1:8443"
+XSS='<img src=x onerror="window.pwned=1">'
+
+def seed(password):
+    engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+    try:
+        for role in ("admin","viewer","operator"):
+            create_user(engine,"browser-"+role,password,role)
+        with engine.begin() as conn:
+            sid=conn.execute(text("""
+                SELECT id FROM linux_inventory_snapshots WHERE host_key='native-ci-host' ORDER BY id DESC LIMIT 1
+            """)).scalar_one()
+            aid=persist_assessment(conn,dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),
+                distribution="ubuntu",release="24.04",findings=[dict(package=XSS,architecture="amd64",
+                    package_ordinal=0,cve="CVE-2025-1234",status="UNKNOWN",vendor_source="ci-fixture",
+                    installed_version="1.0",fixed_version="1.1",repository_fix="UNKNOWN")]))
+            conn.execute(text("""
+                INSERT INTO notification_events(event_key,assessment_id,host_key,kind,cve,payload)
+                VALUES ('frontend-ci-event',:aid,'native-ci-host','CVE_CANDIDATE','CVE-2025-1234','{}'::jsonb)
+            """),{"aid":aid})
+    finally:
+        engine.dispose()
+
+def login(page,user,password):
+    page.get_by_label("Username",exact=True).fill(user)
+    page.get_by_label("Password",exact=True).fill(password)
+    page.get_by_role("button",name="Sign in",exact=True).click()
+    expect(page.locator("#page-title")).to_have_text("Overview")
+    expect(page.locator("#view")).to_have_attribute("aria-busy","false")
+
+def navigate(page,name):
+    page.locator("#nav").get_by_role("button",name=name,exact=True).click()
+    expect(page.locator("#view")).to_have_attribute("aria-busy","false")
+
+def main():
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+    assert os.environ["PATCHBEACON_DATABASE_URL"]==os.environ["PATCHBEACON_TEST_DATABASE_URL"]
+    password=secrets.token_urlsafe(32)
+    seed(password)
+    with tempfile.TemporaryDirectory() as temp:
+        root=Path(temp)
+        for name in ("test.key","known_hosts"):
+            f=root/name;f.write_text("test-only fixture");f.chmod(0o600)
+        script=("import sys,uvicorn; from pathlib import Path; from patchbeacon.api import create_app; "
+                "p=Path(sys.argv[1]); uvicorn.run(create_app(ssh_root=p,policy_root=p),"
+                "host='127.0.0.1',port=8765,access_log=False)")
+        with subprocess.Popen([sys.executable,"-c",script,temp]) as proc:
+            try:
+                # Self-signed certificate is trusted only for this disposable test.
+                for _ in range(60):
+                    try:
+                        with httpx.Client(verify=False,trust_env=False,timeout=2) as client:
+                            if client.get(BASE+"/api/v1/health").status_code==200:
+                                r=client.get(BASE+"/")
+                                r.raise_for_status()
+                                assert "script-src 'self'" in r.headers["content-security-policy"]
+                                assert r.headers["x-content-type-options"]=="nosniff"
+                                break
+                    except httpx.HTTPError:
+                        pass
+                    if proc.poll() is not None:
+                        raise RuntimeError("API exited")
+                    time.sleep(.25)
+                else:
+                    raise RuntimeError("Apache/API startup failed")
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch(headless=True)
+                    context=browser.new_context(ignore_https_errors=True,viewport={"width":1440,"height":960})
+                    page=context.new_page()
+                    errors=[]
+                    page.on("pageerror",lambda e:errors.append(str(e)))
+                    page.goto(BASE+"/")
+                    login(page,"browser-admin",password)
+                    navigate(page,"Hosts")
+                    expect(page.get_by_role("button",name="native-ci-host",exact=True)).to_be_visible()
+                    page.get_by_role("button",name="Add host",exact=True).click()
+                    dialog=page.locator("#modal")
+                    for label,value in (("Host ID","browser-host"),("Hostname / IP","lab.example"),
+                        ("SSH user","monitor"),("SSH key alias","test.key"),("Known-hosts alias","known_hosts")):
+                        dialog.get_by_label(label,exact=True).fill(value)
+                    dialog.get_by_label("Timeout (seconds, optional)",exact=True).fill("120")
+                    dialog.get_by_role("button",name="Save",exact=True).click()
+                    expect(page.locator("#page-title")).to_have_text("browser-host")
+                    navigate(page,"Hosts")
+                    row=page.locator("tr").filter(has_text="browser-host")
+                    row.get_by_role("button",name="Edit host",exact=True).click()
+                    expect(dialog.get_by_label("Timeout (seconds, optional)",exact=True)).to_have_value("120")
+                    dialog.get_by_label("Interval (minutes)",exact=True).fill("60")
+                    dialog.get_by_role("button",name="Save",exact=True).click()
+                    expect(page.locator("#page-title")).to_have_text("browser-host")
+                    navigate(page,"Hosts")
+                    row=page.locator("tr").filter(has_text="browser-host")
+                    expect(row).to_contain_text("60")
+                    row.get_by_role("button",name="Request scan",exact=True).click()
+                    expect(page.locator("#notice")).to_contain_text("queued")
+                    navigate(page,"CVE findings")
+                    page.get_by_label("CVE (optional)",exact=True).fill("CVE-2025-1234")
+                    page.get_by_role("button",name="Filter",exact=True).click()
+                    expect(page.get_by_text(XSS+" / amd64",exact=True)).to_be_visible()
+                    assert page.evaluate("window.pwned") is None
+                    page.get_by_role("button",name="CVE-2025-1234",exact=True).click()
+                    expect(dialog.get_by_text("CVE timeline",exact=True)).to_be_visible()
+                    dialog.get_by_role("button",name="Close",exact=True).click()
+                    navigate(page,"Repositories")
+                    page.get_by_role("button",name="Repository policy template",exact=True).click()
+                    dialog.get_by_label("Visibility",exact=True).select_option("internal")
+                    expect(dialog.get_by_label("Approved private CIDRs",exact=True)).to_be_visible()
+                    for label,value in (("Repository ID","apt:test"),("Release","12"),
+                        ("HTTPS repository root","https://repo.example.internal/apt"),("Configured endpoint","https://repo.example.internal/apt"),
+                        ("Suite","bookworm"),("Component","main"),("Architecture","amd64"),
+                        ("Public signing key path","/etc/patchbeacon/trusted-keys/test.asc"),
+                        ("Primary fingerprints (comma-separated)","A"*40),("Approved private CIDRs","10.0.0.1/32")):
+                        dialog.get_by_label(label,exact=True).fill(value)
+                    dialog.get_by_role("button",name="Generate template",exact=True).click()
+                    expect(dialog.get_by_label("TOML",exact=True)).to_contain_text("[[internal_repositories]]")
+                    dialog.get_by_role("button",name="Close",exact=True).click()
+                    navigate(page,"Notifications")
+                    expect(page.get_by_text("Possible CVE match",exact=True)).to_be_visible()
+                    navigate(page,"Users & roles")
+                    page.get_by_role("button",name="Add user",exact=True).click()
+                    dialog.get_by_label("Username",exact=True).fill("browser-created")
+                    dialog.get_by_label("Password",exact=True).fill(password)
+                    dialog.get_by_role("button",name="Save",exact=True).click()
+                    expect(page.get_by_text("browser-created",exact=True)).to_be_visible()
+                    page.locator("#language").select_option("de")
+                    expect(page.locator("#page-title")).to_have_text("Benutzer & Rollen")
+                    page.locator("#theme").click()
+                    expect(page.locator("html")).to_have_attribute("data-theme","light")
+                    page.set_viewport_size({"width":390,"height":844})
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+                    # Tokens must not survive reload, and localStorage contains only preferences.
+                    assert page.evaluate("Object.keys(localStorage).every(k=>['patchbeacon.theme','patchbeacon.language'].includes(k))")
+                    page.locator("#language").select_option("en")
+                    page.locator("#logout").click()
+                    expect(page.locator("#login")).to_be_visible()
+                    login(page,"browser-viewer",password)
+                    navigate(page,"Hosts")
+                    expect(page.get_by_role("button",name="Add host",exact=True)).to_have_count(0)
+                    expect(page.get_by_role("button",name="Request scan",exact=True)).to_have_count(0)
+                    expect(page.locator("#nav").get_by_role("button",name="Users & roles",exact=True)).to_have_count(0)
+                    page.locator("#logout").click()
+                    expect(page.locator("#login")).to_be_visible()
+                    login(page,"browser-operator",password)
+                    navigate(page,"Hosts")
+                    expect(page.get_by_role("button",name="Request scan",exact=True).first).to_be_visible()
+                    expect(page.get_by_role("button",name="Add host",exact=True)).to_have_count(0)
+                    page.reload()
+                    expect(page.locator("#login")).to_be_visible()
+                    assert not errors,errors
+                    context.close();browser.close()
+                    print("FRONTEND_BROWSER_OK apache_tls=1 roles=3 locales=2 host_crud=1 findings=1 xss_safe=1",flush=True)
+            finally:
+                proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+
+if __name__=="__main__":
+    main()
