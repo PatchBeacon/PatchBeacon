@@ -136,10 +136,15 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
     async def not_found(request,exc):
         return JSONResponse({"detail":"Resource not found"},404)
 
-    def principal(credentials:HTTPAuthorizationCredentials|None=Depends(bearer)):
+    def session_principal(credentials:HTTPAuthorizationCredentials|None=Depends(bearer)):
         if credentials is None or credentials.scheme.lower()!="bearer":
             raise HTTPException(401,"Authentication required",headers={"WWW-Authenticate":"Bearer"})
         return auth.authenticate(engine,credentials.credentials)
+
+    def principal(p=Depends(session_principal)):
+        if p["must_change_password"]:
+            raise HTTPException(403,"Initial password change required")
+        return p
 
     def allow(*roles):
         def check(p=Depends(principal)):
@@ -174,16 +179,16 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return auth.login(engine,body.username,body.password.get_secret_value())
 
     @router.get("/auth/me")
-    def me(p=Depends(principal)):
-        return {k:p[k] for k in ("username","role")}
+    def me(p=Depends(session_principal)):
+        return {k:p[k] for k in ("username","role","must_change_password")}
 
     @router.post("/auth/logout")
-    def logout(p=Depends(principal)):
+    def logout(p=Depends(session_principal)):
         auth.logout(engine,p)
         return {"revoked":True}
 
     @router.post("/auth/password")
-    def password(body:PasswordChange,p=Depends(principal)):
+    def password(body:PasswordChange,p=Depends(session_principal)):
         auth.change_password(engine,p,body.old_password.get_secret_value(),body.new_password.get_secret_value())
         return {"changed":True,"reauthenticate":True}
 
