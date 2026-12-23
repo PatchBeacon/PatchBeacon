@@ -103,7 +103,13 @@ class HostConfig:
 def host_lock_id(host_key):
     return int.from_bytes(sha256(('patchbeacon:host:'+host_key).encode()).digest()[:8], 'big', signed=True)
 
-def register_host(engine,config,*,replace=False):
+def audit_host_change(conn,actor,action,target):
+    if actor is not None:
+        from .api_auth import require_admin, audit
+        require_admin(conn,actor)
+        audit(conn,actor,action,target)
+
+def register_host(engine,config,*,replace=False,actor=None):
     config.validate()
     with scheduler_lock(engine,host_lock_id(config.host_key)) as conn, conn.begin():
         current=conn.execute(text("SELECT host_key FROM managed_hosts WHERE host_key=:host_key"),
@@ -129,8 +135,9 @@ def register_host(engine,config,*,replace=False):
                 VALUES (:host_key,:hostname,:username,:port,:identity_file,:known_hosts,
                     :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release,:scan_timeout_seconds)
             """),asdict(config))
+        audit_host_change(conn,actor,"host.update" if replace else "host.create",config.host_key)
 
-def set_enabled(engine,host_key,enabled):
+def set_enabled(engine,host_key,enabled,*,actor=None):
     with scheduler_lock(engine,host_lock_id(host_key)) as conn, conn.begin():
         if conn.execute(text("""
             UPDATE managed_hosts SET enabled=:enabled,updated_at=now(),
@@ -139,6 +146,7 @@ def set_enabled(engine,host_key,enabled):
             WHERE host_key=:host
         """),dict(host=host_key,enabled=enabled)).rowcount!=1:
             raise ValueError("Unknown host")
+        audit_host_change(conn,actor,"host.enable" if enabled else "host.disable",host_key)
 
 def list_hosts(engine,*,limit=None,offset=0):
     with engine.connect() as conn:
