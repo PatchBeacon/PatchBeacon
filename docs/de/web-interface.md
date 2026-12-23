@@ -1,0 +1,52 @@
+# PatchBeacon-Weboberfläche
+
+[English](../en/web-interface.md)
+
+Das native Webfrontend verwendet HTML, CSS und JavaScript-Module ohne Node-Build, CDN, Analytics oder externe Assets. Es nutzt die versionierte REST-API unter derselben Origin. Deutsch/Englisch sowie Hell-/Dunkelmodus lassen sich zur Laufzeit wechseln. Die Oberfläche ist eine Entwicklungsvorschau, keine Sicherheitszertifizierung für den Produktivbetrieb.
+
+## Installation unter Apache
+
+Backend installieren bzw. aktualisieren, Alembic bis head (mindestens Migration 0012) ausführen, erstes Administratorkonto anlegen und Uvicorn-systemd-Dienst gemäß [REST-API](rest-api.md) starten. Host-Timer und Herstellerfeeds aktivieren. Der Webserver selbst führt keine Scans aus.
+
+Auf dem Collector ausschließlich den Ordner frontend veröffentlichen, nicht das Repository-Wurzelverzeichnis oder Konfigurationsordner. Bei Erstinstallation:
+
+```bash
+sudo install -d -m 0755 /var/www/patchbeacon
+sudo cp -a /opt/patchbeacon/frontend/. /var/www/patchbeacon/
+sudo chown -R root:root /var/www/patchbeacon
+sudo find /var/www/patchbeacon -type d -exec chmod 0755 {} +
+sudo find /var/www/patchbeacon -type f -exec chmod 0644 {} +
+```
+
+[patchbeacon-web.example.conf](../../deploy/apache/patchbeacon-web.example.conf) in einen bestehenden HTTPS-VirtualHost einbinden. Der Ausschnitt setzt Dokumentwurzel, Reverse Proxy, Request-Größenlimit und Sicherheitsheader. Den separaten API-Proxy-Ausschnitt nicht zusätzlich einbinden. mod_proxy, mod_proxy_http, mod_headers, mod_mime und TLS (mod_ssl) aktivieren. Ein vertrauenswürdiges TLS-Zertifikat administrativ bereitstellen und Zugriff auf das Management-Netz begrenzen. Modulaktivierung und Reload unterscheiden sich je Distribution. Beispiel Debian/Ubuntu:
+
+```bash
+sudo a2enmod ssl proxy proxy_http headers
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+```
+
+Das Beispiel ist kein vollständiger TLS-VirtualHost: ServerName, Zertifikat, privater Schlüssel, Listener und Zugriffsbeschränkung im umgebenden Host konfigurieren. Die Oberfläche läuft im Wurzelpfad einer eigenen HTTPS-Origin, nicht unter einem beliebigen URL-Präfix. Uvicorn bleibt auf 127.0.0.1:8765 und wird nicht direkt im Netzwerk veröffentlicht. Beim Update Frontend und Backend gemeinsam aktualisieren; veraltete Assets nach Prüfung aus der dedizierten Dokumentwurzel entfernen.
+
+## Oberfläche
+
+- Übersicht: registrierte, aktive, laufende, vorgemerkte, fehlgeschlagene, unvollständig oder nie bewertete Hosts, verwundbare und ungeklärte Regelbefunde, letzte Ereignisse und Host-Status.
+- Hosts: Liste, Hinzufügen, Bearbeiten, Aktivieren/Deaktivieren, Scan anfordern, Intervall und Timeout, SSH-Dateinamen und Repository-Richtlinie. Historie, Assessment, Paketliste und Repository-Ansicht beziehen sich auf gespeicherte Snapshots.
+- CVE-Befunde: letzte gespeicherte Bewertung je verwaltetem Host, serverseitige Filterung nach Host/CVE/Status, Hersteller-Meldungen und CVE-Verlauf pro Host. Ältere Befunde bleiben in der Host-Ansicht verfügbar. Zähler beziehen sich auf Regelbefunde, nicht eindeutige CVEs.
+- Paketquellen: erkannte interne, externe und nicht klassifizierte Quellen (nicht allein aus Domänenhinweisen abgeleitet), Live-Indexstatus, Paketkandidaten-Verifikation und Integritätsprüfung. Endpunktpfade und Zugangsdaten werden absichtlich nicht offengelegt. Administratoren können getrennte interne/externe TOML-Einträge zur lokalen Freigabe erstellen.
+- Benachrichtigungen: Ereignis- und Zustellhistorie, Status, Versuche und Host-Filter; Administratorvorlagen für TLS-SMTP und signierte HTTPS-Webhooks.
+- Benutzer & Rollen: Administratoren können Konten anlegen, Rollen ändern, aktivieren/deaktivieren und Passwörter zurücksetzen. Audit-Protokoll. Alle Benutzer können ihr eigenes Passwort ändern und sich abmelden.
+
+Admin-/Operator-/Viewer-Rechte werden durch die API geprüft, nicht nur durch die Sichtbarkeit der Navigation. Operatoren können Scans aktiver Hosts einplanen; Viewer haben Leserechte außer eigener Sitzungs-/Passwortverwaltung. Rollen bleiben instanzweit. Scan-Anforderungen liefern HTTP 202 und werden asynchron vom vorhandenen Timer/Worker-Pool abgearbeitet. Mit Aktualisieren aktuelle Beobachtungen abrufen.
+
+Für Host-Registrierung müssen SSH-Schlüssel und known_hosts lokal unter /etc/patchbeacon/ssh bereitgestellt sein; optionale Host-Richtlinien unter /etc/patchbeacon/repository-policies. Nur den Dateinamen eingeben, keinen Pfad. CLI-Hosts mit Dateien außerhalb dieser Verzeichnisse können erst nach administrativer Migration der Konfiguration im Browser bearbeitet werden. Dateien werden nicht hochgeladen oder zurückgegeben.
+
+Repository- und Notification-Formulare erzeugen TOML-Einträge, aktivieren oder überschreiben aber keine Richtlinien. Repository-Fingerprint unabhängig verifizieren, öffentlichen Schlüssel installieren und Eintrag in /etc/patchbeacon/repository-trust.toml (oder Host-Richtlinie) übernehmen. Benachrichtigungsempfänger prüfen und Kanal in /etc/patchbeacon/notifications.toml übernehmen. Siehe [Repository-Vertrauen](repository-trust.md) und [Benachrichtigungen](notifications.md). Zugangsdaten verbleiben in geschützten lokalen Dateien. Die Vorlagen decken nicht alle erweiterten Einstellungen ab; mTLS, Datenbankname, Spiegelserver und weitere Optionen lokal in TOML konfigurieren.
+
+## Sicherheit und Tests
+
+Bearer-Tokens bleiben ausschließlich im JavaScript-Arbeitsspeicher und werden nicht in localStorage, sessionStorage, Cookies oder URLs gespeichert. Neuladen erfordert erneute Anmeldung; nur Sprach- und Designeinstellung bleiben erhalten. Nicht widerrufene Tokens laufen gemäß Backend-Sitzungsrichtlinie ab. Abmelden widerruft das aktive Token. CORS ist nicht aktiviert. Remote-Evidenz wird als Text und nicht als ausführbarer HTML-Code dargestellt. Apache erzwingt Same-Origin-CSP, nosniff, Framing-Schutz, no-referrer und no-store. Diese Header nicht für externe Skripte lockern. TLS und Zugriffsgrenzen sind administrative Aufgaben. Kein unabhängiges Security-Audit.
+
+Der CI-Frontend-Smoke-Test verwendet eine isolierte PostgreSQL-18-Datenbank, natives Ubuntu-SSH-Inventar, echten Uvicorn, Apache-HTTPS und Chromium. Der Browser-Test deckt Rollen-Navigation, Host-Registrierung und -Bearbeitung, Scan-Anforderung, CVE-Filter, bösartigen Evidenztext, interne Repository-Vorlage, Benutzeranlage, Sprachwechsel und mobiles Layout ab. Das CI-Zertifikat ist selbstsigniert und wird ausschließlich vom Testclient toleriert; TLS-Prüfung in echten Installationen niemals abschalten.
+
+Grenzen: keine direkte grafische Vertrauensschlüssel-Übernahme oder Aktivierung von Repository-/Notification-Richtlinien, keine Host-spezifischen ACLs, SSO oder MFA, keine automatische Live-Aktualisierung, keine Zertifizierung produktiver Apache-Installationen. Unbekannte oder fehlende Befunde sind kein Behebungsnachweis.
