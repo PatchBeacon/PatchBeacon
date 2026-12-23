@@ -6,6 +6,8 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 from defusedxml.ElementTree import fromstring
+from defusedxml.common import DefusedXmlException
+from xml.etree.ElementTree import ParseError
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+:-]{0,255}")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+:~_^%=-]{0,1023}")
@@ -220,7 +222,10 @@ def collect_repositories(run, distro, packages):
                     mapping.setdefault(key,set()).add(value)
             for row in candidates:
                 key = (row["name"],row["architecture"],row["version"])
-                matches = mapping.get(key,set()) | mapping.get((key[0],"all",key[2]),set())
+                all_key = (key[0],"all",key[2])
+                matches = mapping.get(key,set()) | mapping.get(all_key,set())
+                if all_key in mapping and key not in mapping:
+                    row["architecture"] = "all"
                 if len(matches) == 1:
                     row["source_name"], row["source_version"] = next(iter(matches))
                 report.candidates.append(row)
@@ -237,7 +242,7 @@ def collect_repositories(run, distro, packages):
             if raw is not None:
                 try:
                     report.candidates.extend(zypper_candidates(raw))
-                except ValueError:
+                except (ValueError, ParseError, DefusedXmlException):
                     report.issues.append("zypper_xml_invalid")
         else:
             fmt = "%{name}|%{epoch}:%{version}-%{release}|%{arch}|%{repoid}"
@@ -246,7 +251,7 @@ def collect_repositories(run, distro, packages):
                 if distro.id == "rhel" and distro.release.split(".")[0] == "7":
                     command = ("repoquery","-C","--pkgnarrow=available","--show-duplicates","--qf",fmt,*batch)
                 else:
-                    command = ("dnf","-C","-q","repoquery","--available","--qf",fmt,*batch)
+                    command = ("dnf","-C","-q","repoquery","--available","--qf",fmt.replace("%{repoid}","%{reponame}"),*batch)
                 raw = attempt("rpm_cache_unavailable", command)
                 if raw is not None:
                     report.candidates.extend(rpm_candidates(raw))
