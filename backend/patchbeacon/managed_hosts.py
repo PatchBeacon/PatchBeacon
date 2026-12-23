@@ -1,5 +1,7 @@
-"""Central host registry and serialized, recoverable scan execution."""
+"""Central host registry and bounded, recoverable concurrent scan execution."""
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from hashlib import sha256
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import logging
@@ -23,10 +25,10 @@ class SchedulerBusy(RuntimeError):
     pass
 
 @contextmanager
-def scheduler_lock(engine):
+def scheduler_lock(engine, lock_id=LOCK):
     """No transaction is held across SSH/network operations."""
     with engine.connect() as conn:
-        acquired=conn.execute(text("SELECT pg_try_advisory_lock(:id)"),{"id":LOCK}).scalar_one()
+        acquired=conn.execute(text("SELECT pg_try_advisory_lock(:id)"),{"id":lock_id}).scalar_one()
         conn.commit()
         if not acquired:
             raise SchedulerBusy("Another managed scan or configuration operation is active")
@@ -36,7 +38,7 @@ def scheduler_lock(engine):
             try:
                 if conn.in_transaction():
                     conn.rollback()
-                released=conn.execute(text("SELECT pg_advisory_unlock(:id)"),{"id":LOCK}).scalar_one()
+                released=conn.execute(text("SELECT pg_advisory_unlock(:id)"),{"id":lock_id}).scalar_one()
                 conn.commit()
                 if not released:
                     conn.invalidate()
@@ -87,9 +89,12 @@ class HostConfig:
     def target(self):
         return SSHTarget(self.hostname,self.username,Path(self.known_hosts),Path(self.identity_file),self.port)
 
+def host_lock_id(host_key):
+    return int.from_bytes(sha256(('patchbeacon:host:'+host_key).encode()).digest()[:8], 'big', signed=True)
+
 def register_host(engine,config,*,replace=False):
     config.validate()
-    with scheduler_lock(engine) as conn, conn.begin():
+    with scheduler_lock(engine,host_lock_id(config.host_key)) as conn, conn.begin():
         current=conn.execute(text("SELECT host_key FROM managed_hosts WHERE host_key=:host_key"),
                              {"host_key":config.host_key}).scalar_one_or_none()
         if current and not replace:
@@ -115,7 +120,7 @@ def register_host(engine,config,*,replace=False):
             """),asdict(config))
 
 def set_enabled(engine,host_key,enabled):
-    with scheduler_lock(engine) as conn, conn.begin():
+    with scheduler_lock(engine,host_lock_id(host_key)) as conn, conn.begin():
         if conn.execute(text("""
             UPDATE managed_hosts SET enabled=:enabled,updated_at=now(),
                 next_scan_at=CASE WHEN :enabled THEN now() ELSE next_scan_at END
@@ -139,18 +144,18 @@ def list_hosts(engine):
             ORDER BY h.host_key
         """)).mappings()]
 
-def recover_abandoned(conn):
+def recover_abandoned(conn,host_key):
     # Only called under the scheduler lock. A prior process may have died
     # after persisting an inventory but before completing the assessment.
     with conn.begin():
         conn.execute(text("""
             WITH abandoned AS (
                 UPDATE host_scan_runs SET status='ABANDONED',finished_at=now(),error_code='worker_interrupted'
-                WHERE status='RUNNING' RETURNING host_key
+                WHERE status='RUNNING' AND host_key=:host RETURNING host_key
             )
             UPDATE managed_hosts SET next_scan_at=now()
             WHERE host_key IN (SELECT host_key FROM abandoned)
-        """))
+        """),{'host':host_key})
 
 def claim(conn,host,trigger):
     config=HostConfig(**{k:host[k] for k in HostConfig.__dataclass_fields__})
@@ -240,21 +245,58 @@ def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
         return dict(run_id=rid,host_key=config.host_key,status="FAILED",stage=stage,error_code=code,
                     snapshot_id=snapshot_id)
 
-def scan_hosts(engine,settings,*,host_key=None,limit=10,collector=collect_managed):
-    if type(limit) is not int or not 1<=limit<=100:
-        raise ValueError("Scan limit must be 1..100")
-    with scheduler_lock(engine) as conn:
-        recover_abandoned(conn)
-        with conn.begin():
-            if host_key is not None:
-                rows=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:host"),
-                                  {"host":host_key}).mappings().all()
-                if not rows:
+def scan_one(engine,settings,host_key,trigger,collector):
+    try:
+        with scheduler_lock(engine,host_lock_id(host_key)) as conn:
+            recover_abandoned(conn,host_key)
+            with conn.begin():
+                row=conn.execute(text("""
+                    SELECT * FROM managed_hosts WHERE host_key=:host
+                      AND (:manual OR (enabled AND next_scan_at<=now()))
+                """),dict(host=host_key,manual=trigger=="manual")).mappings().one_or_none()
+            if row is None:
+                if trigger=="manual":
                     raise ValueError("Unknown host")
-            else:
-                rows=conn.execute(text("""
-                    SELECT * FROM managed_hosts WHERE enabled AND next_scan_at<=now()
-                    ORDER BY next_scan_at,host_key LIMIT :limit
-                """),{"limit":limit}).mappings().all()
-        trigger="manual" if host_key is not None else "scheduled"
-        return [execute_scan(engine,conn,row,trigger,settings,collector=collector) for row in rows]
+                return None
+            return execute_scan(engine,conn,row,trigger,settings,collector=collector)
+    except SchedulerBusy:
+        if trigger=="manual":
+            raise
+        return None
+
+def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector=collect_managed):
+    limit=limit if limit is not None else getattr(settings,"scan_batch_size",100)
+    workers=workers if workers is not None else getattr(settings,"scan_workers",4)
+    if type(limit) is not int or not 1<=limit<=10000:
+        raise ValueError("Scan limit must be 1..10000")
+    if type(workers) is not int or not 1<=workers<=8:
+        raise ValueError("Worker count must be 1..8")
+    if host_key is not None:
+        return [scan_one(engine,settings,host_key,"manual",collector)]
+    # Only one scheduled batch per database; independent host locks also
+    # protect against concurrent manual scans and administrative changes.
+    with scheduler_lock(engine) as conn:
+        with conn.begin():
+            keys=conn.execute(text("""
+                SELECT h.host_key FROM managed_hosts h
+                WHERE (h.enabled AND h.next_scan_at<=now()) OR EXISTS (
+                    SELECT 1 FROM host_scan_runs r WHERE r.host_key=h.host_key AND r.status='RUNNING')
+                ORDER BY h.next_scan_at,h.host_key LIMIT :limit
+            """),{"limit":limit}).scalars().all()
+        # Each worker owns a separate database session. Reserve capacity
+        # for the short-lived inventory/assessment transactions as well.
+        results=[]
+        if not keys:
+            return results
+        with ThreadPoolExecutor(max_workers=min(workers,len(keys)),thread_name_prefix="pb-scan") as pool:
+            futures={pool.submit(scan_one,engine,settings,key,"scheduled",collector):key for key in keys}
+            for future in as_completed(futures):
+                try:
+                    result=future.result()
+                    if result is not None:
+                        results.append(result)
+                except Exception as exc:
+                    LOG.warning("Worker failed (%s)",type(exc).__name__)
+                    results.append(dict(host_key=futures[future],status="FAILED",stage="worker",
+                                        error_code=type(exc).__name__))
+        return sorted(results,key=lambda r:r["host_key"])
