@@ -69,8 +69,6 @@ def apt_index(client,policy,verifier,now):
     if release.get("valid-until") and timestamp(release["valid-until"]) <= now:
         raise ValueError("APT release metadata expired")
     hashes = {}
-    for line in release.get("sha256","").split():
-        pass
     values = release.get("sha256","").split()
     if len(values)%3:
         raise ValueError("Invalid APT SHA256 manifest")
@@ -208,6 +206,8 @@ def matches_policy(policy,distro,repo):
             and policy.get("variant",distro.variant)==distro.variant
             and policy["repository_id"]==repo["id"] and repo.get("enabled") is True
             and not repo.get("trust_override")
+            and (distro.family!="deb" or (policy.get("suite")==repo.get("suite")
+                 and policy.get("component")==repo.get("component") and repo.get("kind")=="deb"))
             and any(all(e.get(k)==v for k,v in endpoint(policy["match_url"]).items())
                     for e in repo.get("endpoints",[])))
 
@@ -229,7 +229,7 @@ def verify_artifact(client,policy,verifier,row,info,family):
     verify_pacman_identity(payload,row)
     return "VERIFIED",signers
 
-def collect_live(distro,packages,report,policy_path,*,timeout=60,rate=5,client_factory=PublicClient):
+def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60,rate=5,client_factory=PublicClient):
     policies,budget = load_policy(policy_path)
     now = datetime.now(timezone.utc)
     report.mode = "cache_and_live"
@@ -257,7 +257,10 @@ def collect_live(distro,packages,report,policy_path,*,timeout=60,rate=5,client_f
                     newest = {}
                     for row,info in ADAPTERS[distro.family](client,policy,verifier,now):
                         for pkg in installed.get(row["name"],[]):
-                            if distro.family!="pacman" and row["architecture"]!=pkg.architecture:
+                            if distro.family=="pacman":
+                                if row["architecture"] not in (architecture,"any"):
+                                    continue
+                            elif row["architecture"]!=pkg.architecture:
                                 continue
                             try:
                                 if compare_versions(distro.family,row["version"],pkg.version)<=0:
@@ -271,6 +274,7 @@ def collect_live(distro,packages,report,policy_path,*,timeout=60,rate=5,client_f
                         if len(newest)>MAX_ROWS:
                             raise ValueError("Too many live candidates")
                     repo["live_index_status"]="FETCHED"
+                    repo["live_metadata_trust"]="PINNED_SIGNATURE" if newest and all(i["metadata_signed"] for _,i in newest.values()) else "NO_SIGNED_CANDIDATE_EVIDENCE"
                     repo["live_checked_at"]=now.isoformat()
                     for row,info in newest.values():
                         row.update(observation="live",checked_at=now.isoformat(),
