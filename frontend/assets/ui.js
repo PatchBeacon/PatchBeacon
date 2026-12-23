@@ -102,12 +102,12 @@ export function kv(pairs){
   return el("dl",{class:"kv"},pairs.flatMap(([label,value])=>[el("dt",{},t(label)),el("dd",{},value??"—")]));
 }
 export function field(name,label,value="",opts={}){
-  const props={name,required:opts.required??false,disabled:opts.disabled??false,
+  const props={name,"aria-label":t(label),required:opts.required??false,disabled:opts.disabled??false,
     autocomplete:opts.autocomplete??"off",type:opts.type??"text",min:opts.min,max:opts.max,
     minlength:opts.minlength,maxlength:opts.maxlength,pattern:opts.pattern,readOnly:opts.readOnly};
   let input;
   if(opts.options) {
-    input=el("select",{name,required:props.required,disabled:props.disabled},
+    input=el("select",{name,"aria-label":t(label),required:props.required,disabled:props.disabled},
       opts.options.map(item=>el("option",{value:item[0]},t(item[1]))));
     input.value=String(value??"");
   } else {
