@@ -6,7 +6,7 @@ max_artifacts = 20
 builtin_docker = true
 builtin_distribution = true
 
-# [[repositories]]
+# [[external_repositories]]
 # distribution = "debian"
 # release = "12"
 # repository_id = "apt:REPLACE_WITH_DISCOVERED_ID"
@@ -20,7 +20,31 @@ builtin_distribution = true
 # fingerprints = ["REPLACE_WITH_INDEPENDENTLY_VERIFIED_PRIMARY_FINGERPRINT"]
 # max_metadata_age_days = 30
 
-# RPM repositories: omit suite/component/architecture. Use the actual public
+# Internal repositories must have their own approved signing key and private
+# address allowlist. Use HTTPS even on the LAN.
+# [[internal_repositories]]
+# distribution = "debian"
+# release = "12"
+# repository_id = "apt:REPLACE_WITH_DISCOVERED_ID"
+# match_url = "https://repo.example.internal/apt"
+# base_url = "https://repo.example.internal/apt"
+# suite = "bookworm"
+# component = "main"
+# architecture = "amd64"
+# keyring = "/etc/patchbeacon/trusted-keys/company-archive.asc"
+# fingerprints = ["REPLACE_WITH_INDEPENDENTLY_VERIFIED_PRIMARY_FINGERPRINT"]
+# allowed_cidrs = ["10.20.30.40/32"]
+# host_keys = ["server-01", "server-02"] # optional scope
+# ca_file = "/etc/patchbeacon/trusted-keys/company-ca.crt" # optional private CA
+# auth = "basic"
+# username = "patchbeacon"
+# password_file = "/etc/patchbeacon/secrets/repo-password"
+# For bearer auth use auth = "bearer" and token_file instead.
+# For anonymous access use auth = "none" (default).
+# Optional mTLS: client_cert and client_key absolute local file paths.
+# No redirects, no public IPs, no secrets in URLs or in the TOML file.
+
+# RPM repositories: omit suite/component/architecture. Use the actual
 # expanded HTTPS repository root as base_url (not a mirrorlist or metalink).
 # match_url may be the configured unexpanded endpoint.
 # Pacman repositories: set database = "core" (defaults to repository_id).
