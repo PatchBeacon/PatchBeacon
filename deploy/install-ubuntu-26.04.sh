@@ -16,6 +16,7 @@ CIDRS=()
 CERT=""
 KEY=""
 IMPORT=1
+REVISION=""
 log(){ printf '\n[PatchBeacon] %s\n' "$*"; }
 die(){ printf '\n[PatchBeacon] ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'printf "\n[PatchBeacon] Failed at line %s. Inspect the error above. No database is automatically deleted.\n" "$LINENO" >&2' ERR
@@ -27,6 +28,7 @@ Usage: sudo bash install-ubuntu-26.04.sh [options]
   --allow-cidr IPv4/CIDR  Management subnet, repeatable; after password change only
   --tls-cert FILE         Existing trusted PEM certificate/full chain
   --tls-key FILE          Matching private key (both options required together)
+  --revision SHA          Install a specific reviewed Git commit (fresh install only)
   --no-initial-import     Enable timers without explicitly starting feed imports
   --help                  Show help
 
@@ -38,7 +40,7 @@ HELP
 }
 while (($#)); do
     case "$1" in
-      --server-name|--port|--allow-cidr|--tls-cert|--tls-key)
+      --server-name|--port|--allow-cidr|--tls-cert|--tls-key|--revision)
         (($#>=2)) || die "Missing argument for $1"
         case "$1" in
           --server-name) SERVER=$2;;
@@ -46,6 +48,7 @@ while (($#)); do
           --allow-cidr) CIDRS+=("$2");;
           --tls-cert) CERT=$2;;
           --tls-key) KEY=$2;;
+          --revision) REVISION=$2;;
         esac
         shift 2;;
       --no-initial-import) IMPORT=0; shift;;
@@ -62,6 +65,7 @@ PORT=$((10#$PORT))
 ((PORT>=1 && PORT<=65535 && PORT!=8765)) || die "Invalid or reserved HTTPS port."
 [[ $SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || die "Use a DNS name or IPv4 address."
 [[ -z $CERT && -z $KEY || -n $CERT && -n $KEY ]] || die "Supply both TLS files."
+[[ -z $REVISION || $REVISION =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "Invalid commit SHA."
 exec 9>/run/lock/patchbeacon-install.lock
 flock -n 9 || die "Another installer is running."
 if [[ ! -f $MARKER ]]; then
@@ -146,7 +150,8 @@ runuser -u patchbeacon -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/post
 log "Installing application source and Python virtual environment"
 if [[ ! -d $APP/.git ]]; then
     [[ ! -e $APP ]] || die "Incomplete checkout; inspect $APP manually."
-    head=$(git ls-remote --exit-code "$REPO" refs/heads/main | awk '{print $1}')
+    head=$REVISION
+    if [[ -z $head ]]; then head=$(git ls-remote --exit-code "$REPO" refs/heads/main | awk '{print $1}'); fi
     case "${#head}" in 40) fmt=sha1;; 64) fmt=sha256;; *) die "Unsupported Git object format.";; esac
     stage=$(mktemp -d /opt/.patchbeacon-install.XXXXXXXX)
     git -C "$stage" init --object-format="$fmt"
@@ -156,6 +161,7 @@ if [[ ! -d $APP/.git ]]; then
     [[ $(git -C "$stage" rev-parse HEAD) == "$head" ]] || die "Checkout verification failed."
     mv -T "$stage" "$APP"
 fi
+[[ -z $REVISION || $(git -C "$APP" rev-parse HEAD) == "$REVISION" ]] || die "Existing installation has another revision; use manual upgrade guide."
 [[ $(git -C "$APP" remote get-url origin) == "$REPO" ]] || die "Unexpected Git origin."
 [[ $(stat -c '%u' "$APP") == 0 && ! -L $APP ]] || die "Untrusted application directory."
 [[ -z $(git -C "$APP" status --porcelain --untracked-files=no) ]] || die "Tracked application files have local changes."
@@ -289,14 +295,20 @@ restore_site(){
     rm -f "$old"
 }
 if ! apache2ctl configtest; then restore_site; die "Apache configuration invalid; previous site restored."; fi
-if ! systemctl reload-or-restart apache2; then restore_site; die "Apache could not apply listener; inspect port conflicts."; fi
+if ((had_site)) && ! cmp -s "$old" "$SITE"; then
+    # Apache cannot reliably switch overlapping Listen sockets on graceful reload.
+    if ! systemctl restart apache2; then restore_site; systemctl restart apache2 || true; die "Apache listener change failed; previous site restored."; fi
+else
+    if ! systemctl reload-or-restart apache2; then restore_site; die "Apache could not apply listener; inspect port conflicts."; fi
+fi
 rm -f "$old"
 systemctl enable apache2 >/dev/null
 # Verify TLS; never disable certificate checks.
 curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:127.0.0.1" -fsS --max-time 10)
 if [[ $CERT == "$CONF/tls/server.crt" ]]; then curl_args+=(--cacert "$CERT"); fi
 curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null
-curl "${curl_args[@]}" "https://$SERVER:$PORT/" | grep -q PatchBeacon || die "Web frontend did not return expected page."
+page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/")
+[[ $page == *PatchBeacon* ]] || die "Web frontend did not return expected page."
 log "Enabling scheduled monitoring and notification services"
 for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
     systemctl enable --now "$timer"
