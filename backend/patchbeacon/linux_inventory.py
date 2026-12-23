@@ -1,6 +1,7 @@
 """Read-only inventory primitives for supported Linux distributions."""
 from dataclasses import dataclass
 import shlex
+from .release_policy import require_supported
 
 @dataclass(frozen=True)
 class Distribution:
@@ -53,8 +54,10 @@ def detect_distribution(os_release: str) -> Distribution:
     release = "rolling" if rolling else version_id or (fields.get("VERSION_CODENAME", "") if distro == "debian" else "")
     if not release:
         raise ValueError("Missing distribution release")
-    return Distribution(distro, family, release,
+    detected = Distribution(distro, family, release,
                         fields.get("VERSION_CODENAME") or fields.get("UBUNTU_CODENAME", ""), rolling, raw_id, version_id, fields.get("PRETTY_NAME", ""))
+    require_supported(detected)
+    return detected
 
 @dataclass(frozen=True)
 class Package:
