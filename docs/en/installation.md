@@ -2,7 +2,7 @@
 
 [Deutsch](../de/installation.md)
 
-PatchBeacon is currently an early development preview, not production-ready. It requires Python 3.11+, PostgreSQL 18, GnuPG, OpenSSH client, Git with SHA-256 repository support, CA certificates and a systemd-based Linux distribution. Use the distribution's package manager or the official PostgreSQL repository to install these prerequisites. Apache is reserved for the future frontend.
+PatchBeacon is currently an early development preview, not production-ready. It requires Python 3.11+, PostgreSQL 18, GnuPG, OpenSSH client, Git with SHA-256 repository support, CA certificates and a systemd-based Linux distribution. Use the distribution's package manager or the official PostgreSQL repository to install these prerequisites. Apache serves the native web frontend. For a fresh Ubuntu Server 26.04 installation, see the [automated installer](ubuntu-installer.md).
 
 ## 1. Prepare the database
 
