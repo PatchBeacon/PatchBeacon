@@ -9,6 +9,8 @@ class Distribution:
     release: str
     codename: str
     rolling: bool
+    variant: str = ""
+    version_id: str = ""
 
 # Never use ID_LIKE to silently treat derivatives as the upstream distribution.
 DISTROS = {
@@ -46,11 +48,12 @@ def detect_distribution(os_release: str) -> Distribution:
     if raw_id not in DISTROS:
         raise ValueError("Unsupported distribution: " + raw_id)
     distro, family, rolling = DISTROS[raw_id]
-    release = fields.get("VERSION_ID", "") or ("rolling" if rolling else "")
+    version_id = fields.get("VERSION_ID", "")
+    release = "rolling" if rolling and distro in ("arch", "manjaro", "kali") else version_id or ("rolling" if rolling else "")
     if not release:
         raise ValueError("Missing distribution release")
     return Distribution(distro, family, release,
-                        fields.get("VERSION_CODENAME") or fields.get("UBUNTU_CODENAME", ""), rolling)
+                        fields.get("VERSION_CODENAME") or fields.get("UBUNTU_CODENAME", ""), rolling, raw_id, version_id)
 
 @dataclass(frozen=True)
 class Package:
@@ -79,7 +82,8 @@ def parse_packages(family: str, output: str) -> list[Package]:
                 raise ValueError("Malformed dpkg status")
             if state[1] != "i":
                 continue
-            result.append(Package(name, version, arch, source or name, source_version or version))
+            result.append(Package(name, version, arch, source or name,
+                                  source_version or (version if not source or source == name else "")))
         elif family == "rpm":
             name, epoch, version, release, arch, source, vendor = line.split("\t")
             epoch = "0" if epoch in ("", "(none)") else epoch
