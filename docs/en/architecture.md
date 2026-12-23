@@ -51,3 +51,7 @@ WHERE s.status = 'known_affected';
 ```
 
 A vendor_fix remediation is a publisher's statement, not proof that a package is available in a particular Linux repository or installed on a host. Package manager version comparison and host/repository correlation remain separate future components. Non-CVSS metrics remain in the original document.
+
+## Repository Intelligence
+
+Host snapshots now have repository scans, configured sources and cached candidates. Migrations 0007/0008 preserve observations independently of CSAF and vendor feed history. The repository intelligence projection compares package-manager-specific candidate versions against CVE fix boundaries, but does not infer a third-party package's applicability or a live update from a cache match. See [Linux monitoring](linux-monitoring.md).
