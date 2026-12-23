@@ -62,6 +62,7 @@ Substitute your actual management network; multiple --allow-cidr options are per
 ```bash
 systemctl list-timers 'patchbeacon-*'
 systemctl status patchbeacon-api.service patchbeacon-web.service
+sudo tail -n 50 /var/log/patchbeacon-web/error.log
 journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -f
 ```
 
