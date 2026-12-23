@@ -13,7 +13,7 @@ export const state = {
   token:null, user:null, page:"dashboard", params:{}, generation:0
 };
 export const $=id=>document.getElementById(id);
-export function t(key) { return strings[key]?.[state.language==="de"?1:0] ?? String(key??"—"); }
+export function t(key) { return Object.hasOwn(strings,key)?strings[key][state.language==="de"?1:0]:String(key??"—"); }
 export const dash=v=>v===null||v===undefined||v===""?"—":String(v);
 export function date(v) {
   if (!v) return "—";
@@ -102,12 +102,12 @@ export function kv(pairs){
   return el("dl",{class:"kv"},pairs.flatMap(([label,value])=>[el("dt",{},t(label)),el("dd",{},value??"—")]));
 }
 export function field(name,label,value="",opts={}){
-  const props={name,id:"field-"+name,required:opts.required??false,disabled:opts.disabled??false,
+  const props={name,required:opts.required??false,disabled:opts.disabled??false,
     autocomplete:opts.autocomplete??"off",type:opts.type??"text",min:opts.min,max:opts.max,
     minlength:opts.minlength,maxlength:opts.maxlength,pattern:opts.pattern,readOnly:opts.readOnly};
   let input;
   if(opts.options) {
-    input=el("select",{name,id:props.id,required:props.required,disabled:props.disabled},
+    input=el("select",{name,required:props.required,disabled:props.disabled},
       opts.options.map(item=>el("option",{value:item[0]},t(item[1]))));
     input.value=String(value??"");
   } else {
