@@ -103,20 +103,20 @@ def update_user(engine,name,*,role=None,enabled=None,password=None,actor=None):
         conn.execute(text("DELETE FROM api_sessions WHERE username=:u"),{"u":name})
         audit(conn,actor or "local-cli","user.update",name)
 
-def list_users(engine):
+def list_users(engine,*,limit=100,offset=0):
     with engine.connect() as conn:
         return [dict(r) for r in conn.execute(text("""
-            SELECT username,role,enabled,created_at FROM api_users ORDER BY username
-        """)).mappings()]
+            SELECT username,role,enabled,created_at FROM api_users ORDER BY username LIMIT :limit OFFSET :offset
+        """),dict(limit=limit,offset=offset)).mappings()]
 
 def increment(conn,bucket,seconds):
     return conn.execute(text("""
-        INSERT INTO api_login_limits(bucket,window_started,attempts) VALUES (:b,now(),1)
+        INSERT INTO api_login_limits(bucket,window_started,attempts) VALUES (:b,clock_timestamp(),1)
         ON CONFLICT(bucket) DO UPDATE SET
-          attempts=CASE WHEN api_login_limits.window_started<=now()-make_interval(secs=>:seconds)
+          attempts=CASE WHEN api_login_limits.window_started<=clock_timestamp()-make_interval(secs=>:seconds)
                         THEN 1 ELSE least(api_login_limits.attempts+1,1000000) END,
-          window_started=CASE WHEN api_login_limits.window_started<=now()-make_interval(secs=>:seconds)
-                             THEN now() ELSE api_login_limits.window_started END
+          window_started=CASE WHEN api_login_limits.window_started<=clock_timestamp()-make_interval(secs=>:seconds)
+                             THEN clock_timestamp() ELSE api_login_limits.window_started END
         RETURNING attempts
     """),dict(b=bucket,seconds=seconds)).scalar_one()
 
