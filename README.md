@@ -8,9 +8,9 @@ A centralized vulnerability and patch monitoring
 platform for Linux infrastructures.
 
 
-## Backend development preview
+## Development preview
 
-The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, a configurable BSI CERT-Bund and aggregator connection, immutable revision storage, and a 30-minute systemd timer. It is not production-ready yet.
+The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, a configurable BSI CERT-Bund and aggregator connection, immutable revision storage, and a 30-minute systemd timer. The project now includes Linux host scanning, repository intelligence, notifications, a versioned REST API and a bilingual Apache web interface. It is not production-ready yet.
 
 - [Installation and configuration](docs/en/installation.md)
 - [Backend architecture](docs/en/architecture.md)
@@ -22,6 +22,7 @@ The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, 
 - [Managed hosts and CVE assessment history](docs/en/managed-hosts.md)
 - [Notification engine and channels](docs/en/notifications.md)
 - [REST API and user management](docs/en/rest-api.md)
+- [Web interface and Apache deployment](docs/en/web-interface.md)
 
 ## AI-assisted development
 
