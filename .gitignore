@@ -4,6 +4,9 @@
 database.env
 config.toml
 config/patchbeacon.toml
+repository-trust.toml
+trusted-keys/
+secrets/
 *.pem
 *.key
 
