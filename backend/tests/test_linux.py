@@ -15,7 +15,10 @@ class LinuxTests(unittest.TestCase):
                     "arch":"pacman", "manjaro":"pacman"}
         for identifier, family in expected.items():
             with self.subTest(distro=identifier):
-                distro = detect_distribution(f'ID="{identifier}"\nVERSION_ID="9"\nID_LIKE="rhel"')
+                version = {"debian":"12","ubuntu":"24.04","opensuse-leap":"15.6","sles":"15.6","fedora":"42"}.get(identifier, "9")
+                if identifier in ("manjaro","arch","kali","opensuse-tumbleweed"):
+                    version = ""
+                distro = detect_distribution(f'ID="{identifier}"\nVERSION_ID="{version}"\nID_LIKE="rhel"')
                 self.assertEqual(distro.family, family)
                 self.assertEqual(distro.variant, identifier)
         with self.assertRaises(ValueError):
