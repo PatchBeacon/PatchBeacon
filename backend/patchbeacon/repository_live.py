@@ -12,6 +12,9 @@ import io
 import re
 import tarfile
 import tomllib
+import tempfile
+from contextlib import ExitStack
+from .trust_catalog import docker_policy
 from urllib.parse import urlsplit
 import httpx
 from defusedxml.ElementTree import fromstring
@@ -186,20 +189,29 @@ def verify_pacman_identity(payload,row):
 ADAPTERS = {"deb":apt_index,"rpm":rpm_index,"pacman":pacman_index}
 
 def load_policy(path):
-    with Path(path).open("rb") as stream:
-        data = tomllib.load(stream)
+    data = {}
+    if path is not None:
+        with Path(path).open("rb") as stream:
+            data = tomllib.load(stream)
     policies = data.get("repositories",[])
     budget = data.get("max_artifacts",20)
     if not isinstance(budget,int) or not 0 <= budget <= 50 or not isinstance(policies,list) or len(policies)>MAX_REPOS:
         raise ValueError("Invalid live verification limits")
     for policy in policies:
-        for key in ("distribution","release","repository_id","base_url","match_url","keyring","fingerprints"):
+        for key in ("distribution","release","repository_id","base_url","match_url","fingerprints"):
             if key not in policy:
                 raise ValueError("Incomplete repository trust policy")
         safe_base(policy["base_url"])
+        if bool(policy.get("keyring")) == bool(policy.get("key_url")):
+            raise ValueError("Configure exactly one keyring or pinned key URL")
+        if policy.get("key_url"):
+            safe_base(policy["key_url"])
         if not isinstance(policy["fingerprints"],list) or not 1<=int(policy.get("max_metadata_age_days",30))<=3650:
             raise ValueError("Invalid trust policy")
-    return policies,budget
+    builtin = data.get("builtin_docker",True)
+    if not isinstance(builtin,bool):
+        raise ValueError("builtin_docker must be a boolean")
+    return policies,budget,builtin
 
 def matches_policy(policy,distro,repo):
     return (policy["distribution"]==distro.id and policy["release"]==distro.release
@@ -230,7 +242,7 @@ def verify_artifact(client,policy,verifier,row,info,family):
     return "VERIFIED",signers
 
 def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60,rate=5,client_factory=PublicClient):
-    policies,budget = load_policy(policy_path)
+    policies,budget,builtin = load_policy(policy_path)
     now = datetime.now(timezone.utc)
     report.mode = "cache_and_live"
     installed = {}
@@ -241,6 +253,10 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
     with client_factory(timeout,rate) as client:
         for repo in report.repositories:
             selected = [p for p in policies if matches_policy(p,distro,repo)]
+            if not selected and builtin:
+                known = docker_policy(distro,repo,architecture)
+                if known:
+                    selected = [known]
             if not selected:
                 continue
             # One policy per matching endpoint; reject ambiguous mappings.
@@ -253,7 +269,13 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                 continue
             used.add(key)
             try:
-                with KeyVerifier(policy["keyring"],policy["fingerprints"]) as verifier:
+                with ExitStack() as stack:
+                    keyring = policy.get("keyring")
+                    if not keyring:
+                        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="patchbeacon-keys-")))
+                        keyring = directory/"public-key.asc"
+                        keyring.write_bytes(get(client,policy["key_url"],8*1024*1024))
+                    verifier = stack.enter_context(KeyVerifier(keyring,policy["fingerprints"]))
                     newest = {}
                     for row,info in ADAPTERS[distro.family](client,policy,verifier,now):
                         for pkg in installed.get(row["name"],[]):
@@ -274,12 +296,14 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                         if len(newest)>MAX_ROWS:
                             raise ValueError("Too many live candidates")
                     repo["live_index_status"]="FETCHED"
+                    repo["live_trust_source"]=policy.get("trust_source","administrator_policy")
                     repo["live_metadata_trust"]="PINNED_SIGNATURE" if newest and all(i["metadata_signed"] for _,i in newest.values()) else "NO_SIGNED_CANDIDATE_EVIDENCE"
                     repo["live_checked_at"]=now.isoformat()
                     for row,info in newest.values():
                         row.update(observation="live",checked_at=now.isoformat(),
                             metadata_trust="PINNED_SIGNATURE" if info["metadata_signed"] else "UNSIGNED_INDEX",
                             metadata_signers=info["signers"],metadata_date=info["metadata_date"],
+                            approved_fingerprints=sorted(verifier.pins),trust_source=policy.get("trust_source","administrator_policy"),
                             expected_digest=info["digest"],digest_algorithm=info["algorithm"],
                             artifact_status="NOT_CHECKED",artifact_signers=[])
                         if budget>0:
