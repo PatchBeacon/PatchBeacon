@@ -155,12 +155,15 @@ def list_hosts(engine,*,limit=None,offset=0):
                 h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
                 r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
                 r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
+                i.id AS latest_inventory_id,
                 a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at
             FROM managed_hosts h
             LEFT JOIN LATERAL (SELECT id,status,finished_at,snapshot_id FROM host_scan_runs
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
             LEFT JOIN LATERAL (SELECT id,status_counts,assessed_at FROM host_assessments
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
+            LEFT JOIN LATERAL (SELECT id FROM linux_inventory_snapshots
+                WHERE host_key=h.host_key ORDER BY collected_at DESC,id DESC LIMIT 1) i ON true
             ORDER BY h.host_key LIMIT :limit OFFSET :offset
         """),dict(limit=limit,offset=offset)).mappings()]
 
