@@ -84,3 +84,5 @@ Für verwaltetes Monitoring nach Migration bis head die [Host-Verwaltung](manage
 Für optionale Benachrichtigungen die [Benachrichtigungen](notifications.md) konfigurieren und patchbeacon-notification.timer nach Migration 0011 aktivieren. Standardmäßig ist kein ausgehender Benachrichtigungskanal aktiviert.
 
 Für die REST-API nach Migration 0012 die neuen Python-Abhängigkeiten installieren, ein lokales Administratorkonto anlegen und die [REST-API-Anleitung](rest-api.md) für den lokalen Uvicorn-Dienst und Apache-HTTPS-Proxy befolgen. Die installierte Host-Scan-Unit aktualisieren, damit das bisherige Gesamt-Timeout entfällt, und systemd neu laden.
+
+Das native Apache-Frontend gemäß [Weboberfläche](web-interface.md) installieren. Nur den Ordner frontend veröffentlichen und patchbeacon-web.example.conf statt des reinen API-Proxy-Ausschnitts verwenden.
