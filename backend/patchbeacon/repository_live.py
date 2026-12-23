@@ -14,7 +14,7 @@ import tarfile
 import tomllib
 import tempfile
 from contextlib import ExitStack
-from .trust_catalog import docker_policy
+from .trust_catalog import docker_policy, distribution_policy
 from urllib.parse import urlsplit
 import httpx
 from defusedxml.ElementTree import fromstring
@@ -211,7 +211,10 @@ def load_policy(path):
     builtin = data.get("builtin_docker",True)
     if not isinstance(builtin,bool):
         raise ValueError("builtin_docker must be a boolean")
-    return policies,budget,builtin
+    official = data.get("builtin_distribution",True)
+    if not isinstance(official,bool):
+        raise ValueError("builtin_distribution must be a boolean")
+    return policies,budget,builtin,official
 
 def matches_policy(policy,distro,repo):
     return (policy["distribution"]==distro.id and policy["release"]==distro.release
@@ -242,7 +245,7 @@ def verify_artifact(client,policy,verifier,row,info,family):
     return "VERIFIED",signers
 
 def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60,rate=5,client_factory=PublicClient):
-    policies,budget,builtin = load_policy(policy_path)
+    policies,budget,builtin,official = load_policy(policy_path)
     now = datetime.now(timezone.utc)
     report.mode = "cache_and_live"
     installed = {}
@@ -250,11 +253,16 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
         installed.setdefault(package.name,[]).append(package)
     used = set()
     live_rows = []
+    key_cache = {}
     with client_factory(timeout,rate) as client:
         for repo in report.repositories:
             selected = [p for p in policies if matches_policy(p,distro,repo)]
             if not selected and builtin:
                 known = docker_policy(distro,repo,architecture)
+                if known:
+                    selected = [known]
+            if not selected and official:
+                known = distribution_policy(distro,repo,architecture)
                 if known:
                     selected = [known]
             if not selected:
@@ -267,6 +275,9 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
             key = (repo["id"],policy["base_url"])
             if key in used:
                 continue
+            if len(used)>=MAX_REPOS:
+                report.issues.append("live_repository_limit")
+                break
             used.add(key)
             try:
                 with ExitStack() as stack:
@@ -274,7 +285,13 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                     if not keyring:
                         directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="patchbeacon-keys-")))
                         keyring = directory/"public-key.asc"
-                        keyring.write_bytes(get(client,policy["key_url"],8*1024*1024))
+                        urls = policy.get("key_urls") or [policy["key_url"]]
+                        material = []
+                        for url in urls:
+                            if url not in key_cache:
+                                key_cache[url] = get(client,url,8*1024*1024)
+                            material.append(key_cache[url])
+                        keyring.write_bytes(material[0] if len(material)==1 else b"\n".join(material))
                     verifier = stack.enter_context(KeyVerifier(keyring,policy["fingerprints"]))
                     newest = {}
                     for row,info in ADAPTERS[distro.family](client,policy,verifier,now):
@@ -297,6 +314,7 @@ def collect_live(distro,packages,report,policy_path,*,architecture="",timeout=60
                             raise ValueError("Too many live candidates")
                     repo["live_index_status"]="FETCHED"
                     repo["live_trust_source"]=policy.get("trust_source","administrator_policy")
+                    repo["live_endpoint"]=endpoint(policy["base_url"])
                     repo["live_metadata_trust"]="PINNED_SIGNATURE" if newest and all(i["metadata_signed"] for _,i in newest.values()) else "NO_SIGNED_CANDIDATE_EVIDENCE"
                     repo["live_checked_at"]=now.isoformat()
                     for row,info in newest.values():
