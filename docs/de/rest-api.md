@@ -67,6 +67,7 @@ Alle Pfade relativ zu /api/v1.
 | PATCH /hosts/{host_key}/state | admin |
 | GET /users; POST /users; PATCH /users/{username} | admin |
 | GET /audit | admin |
+| GET /configuration/repositories; GET /configuration/notifications | admin |
 
 Die meisten Listen unterstützen limit (1–500) und offset. Assessment-Befunde nach cve und status filterbar. Repository-Bericht und Assessment-Zusammenfassung können bei großen Hosts umfangreich sein. JSON-Schreibanfragen sind auf 32 KiB beschränkt; Streaming-Request-Bodies werden nicht akzeptiert. HTTP 401 bei fehlender Anmeldung, 403 bei fehlender Rolle, 404 bei nicht vorhandenen Ressourcen, 409 bei Konflikt oder belegter Ressource, 422 bei ungültigem JSON-Schema und 429 beim globalen Anmeldelimit. Fachliche Validierungsfehler ergeben 400. Detaillierte Validierungsfehler werden nicht zurückgegeben, um Geheimnisse nicht offenzulegen.
 
