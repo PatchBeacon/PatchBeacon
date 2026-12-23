@@ -1,0 +1,163 @@
+"""Managed-host integration tests on a real migrated PostgreSQL instance."""
+from dataclasses import replace
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+import httpx
+from sqlalchemy import text
+from patchbeacon.database import make_engine
+from patchbeacon.managed_hosts import (HostConfig, register_host, set_enabled, list_hosts,
+    scan_hosts, scheduler_lock, SchedulerBusy, claim)
+from patchbeacon.assessment_history import history, assessment_details, assess_and_store
+from patchbeacon.linux_inventory import detect_distribution, Package
+from patchbeacon.ssh_inventory import Inventory
+from patchbeacon.repository_inventory import RepositoryReport
+from patchbeacon.linux_sources import debian_rules
+from patchbeacon.linux_storage import refresh_source
+
+class Client:
+    def __init__(self,data):
+        self.data=data
+    def get(self,url,*,headers,max_bytes):
+        return httpx.Response(200,json=self.data,request=httpx.Request("GET",url))
+
+class HostValidationTests(unittest.TestCase):
+    def test_invalid_configuration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"key"
+            path.write_text("test-only")
+            path.chmod(0o600)
+            host=HostConfig("server-01","lab.example","monitor",str(path),str(path))
+            host.validate()
+            for change in (dict(username="root"),dict(hostname="-oProxyCommand=x"),dict(host_key="../x"),
+                           dict(interval_minutes=0),dict(port=65536),dict(verify_installed=1001),
+                           dict(cache_only=True,live_policy=str(path)),dict(identity_file="/tmp/%h"),
+                           dict(upstream_release="9")):
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    replace(host,**change).validate()
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                host.validate()
+
+@unittest.skipUnless(os.environ.get("PATCHBEACON_TEST_DATABASE_URL"),"Requires PostgreSQL")
+class ManagedTests(unittest.TestCase):
+    def setUp(self):
+        self.engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        self.temp=tempfile.TemporaryDirectory()
+        path=Path(self.temp.name)/"key"
+        path.write_text("test-only")
+        path.chmod(0o600)
+        self.name="test-"+str(uuid4())
+        self.host=HostConfig(self.name,"lab.example","monitor",str(path),str(path),cache_only=True)
+        self.settings=SimpleNamespace(timeout_seconds=2,requests_per_second=5)
+        self.inventory=Inventory(detect_distribution("ID=debian\nVERSION_ID=12"),"x86_64","6.1",
+            [Package(self.name,"1.0-1","amd64",self.name,"1.0-1")],RepositoryReport())
+        register_host(self.engine,self.host)
+
+    def tearDown(self):
+        try:
+            with self.engine.begin() as conn:
+                params={"host":self.name}
+                conn.execute(text("""DELETE FROM host_assessment_findings WHERE assessment_id IN
+                    (SELECT id FROM host_assessments WHERE host_key=:host)"""),params)
+                conn.execute(text("DELETE FROM host_assessments WHERE host_key=:host"),params)
+                conn.execute(text("DELETE FROM host_scan_runs WHERE host_key=:host"),params)
+                conn.execute(text("""DELETE FROM linux_inventory_packages WHERE snapshot_id IN
+                    (SELECT id FROM linux_inventory_snapshots WHERE host_key=:host)"""),params)
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE host_key=:host"),params)
+                conn.execute(text("DELETE FROM managed_hosts WHERE host_key=:host"),params)
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=:host"),params)
+        finally:
+            self.engine.dispose()
+            self.temp.cleanup()
+
+    def collector(self,host,settings):
+        self.assertEqual(host.host_key,self.name)
+        return self.inventory
+
+    def due(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE managed_hosts SET next_scan_at=now() WHERE host_key=:host"),{"host":self.name})
+
+    def test_schedule_history_and_disable(self):
+        self.assertEqual(list_hosts(self.engine)[0]["interval_minutes"],30)
+        with self.assertRaises(ValueError):
+            register_host(self.engine,self.host)
+        first=scan_hosts(self.engine,self.settings,collector=self.collector)[0]
+        self.assertEqual(first["status"],"PARTIAL") # no verified distro feed coverage
+        self.assertEqual(scan_hosts(self.engine,self.settings,collector=self.collector),[])
+        state=next(h for h in list_hosts(self.engine) if h["host_key"]==self.name)
+        self.assertEqual(state["last_assessment_id"],first["assessment_id"])
+        self.assertGreater(state["next_scan_at"],datetime.now(timezone.utc)+timedelta(minutes=29))
+        self.due()
+        set_enabled(self.engine,self.name,False)
+        self.assertEqual(scan_hosts(self.engine,self.settings,collector=self.collector),[])
+        manual=scan_hosts(self.engine,self.settings,host_key=self.name,collector=self.collector)[0]
+        self.assertEqual(manual["status"],"PARTIAL")
+        self.assertNotEqual(manual["snapshot_id"],first["snapshot_id"])
+        register_host(self.engine,replace(self.host,interval_minutes=60),replace=True)
+        self.assertFalse(next(h for h in list_hosts(self.engine) if h["host_key"]==self.name)["enabled"])
+        set_enabled(self.engine,self.name,True)
+        rows=history(self.engine,self.name)
+        self.assertEqual([r["trigger"] for r in rows["scan_runs"]],["manual","scheduled"])
+        self.assertEqual(len(rows["assessments"]),2)
+        self.assertEqual(len(history(self.engine,self.name,limit=1)["scan_runs"]),1)
+
+    def test_failure_retry_and_abandoned_recovery(self):
+        def fail(*_):
+            raise OSError("private secret must not appear")
+        failed=scan_hosts(self.engine,self.settings,host_key=self.name,collector=fail)[0]
+        self.assertEqual(failed["status"],"FAILED")
+        self.assertEqual(failed["error_code"],"OSError")
+        self.assertNotIn("secret",repr(history(self.engine,self.name)))
+        state=next(h for h in list_hosts(self.engine) if h["host_key"]==self.name)
+        self.assertLessEqual(state["next_scan_at"],datetime.now(timezone.utc)+timedelta(minutes=5))
+        with scheduler_lock(self.engine) as conn:
+            with self.assertRaises(SchedulerBusy):
+                scan_hosts(self.engine,self.settings,collector=self.collector)
+            with conn.begin():
+                row=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:host"),{"host":self.name}).mappings().one()
+            abandoned,_=claim(conn,row,"scheduled")
+        result=scan_hosts(self.engine,self.settings,collector=self.collector)[0]
+        self.assertEqual(result["status"],"PARTIAL")
+        scans=history(self.engine,self.name)["scan_runs"]
+        self.assertEqual(scans[1]["id"],abandoned)
+        self.assertEqual(scans[1]["status"],"ABANDONED")
+
+    def test_assessment_failure_retains_snapshot(self):
+        with patch("patchbeacon.managed_hosts.assess_snapshot",side_effect=RuntimeError("test")):
+            result=scan_hosts(self.engine,self.settings,host_key=self.name,collector=self.collector)[0]
+        self.assertEqual(result["status"],"FAILED")
+        self.assertEqual(result["stage"],"assessment")
+        rows=history(self.engine,self.name)
+        self.assertEqual(rows["scan_runs"][0]["snapshot_id"],result["snapshot_id"])
+        self.assertEqual(rows["assessments"],[])
+
+    def test_old_cve_observation_survives_feed_replacement(self):
+        cve="CVE-2025-1234"
+        info={"status":"resolved","fixed_version":"1.0-2"}
+        data={self.name:{cve:{"releases":{"bookworm":info}}}}
+        refresh_source(self.engine,Client(data),self.name,"https://example.org",debian_rules)
+        scan=scan_hosts(self.engine,self.settings,host_key=self.name,collector=self.collector)[0]
+        old=assessment_details(self.engine,scan["assessment_id"],cve=cve)
+        self.assertEqual(old["status_counts"]["UNKNOWN"],1)
+        self.assertEqual(old["findings"][0]["rule"]["fixed_version"],"1.0-2")
+        proven=assess_and_store(self.engine,scan["snapshot_id"],{"0":{"origin_verified":True}})
+        self.assertEqual(proven["findings"][0]["status"],"VULNERABLE")
+        info["fixed_version"]="0"
+        refresh_source(self.engine,Client(data),self.name,"https://example.org",debian_rules)
+        new=assess_and_store(self.engine,scan["snapshot_id"],{"0":{"origin_verified":True}})
+        self.assertEqual(new["findings"][0]["status"],"NOT_AFFECTED")
+        historic=assessment_details(self.engine,proven["assessment_id"],status="VULNERABLE")
+        self.assertEqual(historic["matching_count"],1)
+        self.assertEqual(historic["findings"][0]["fixed_version"],"1.0-2")
+        self.assertNotEqual(historic["findings"][0]["feed_snapshot_id"],new["findings"][0]["feed_snapshot_id"])
+        self.assertEqual(assessment_details(self.engine,scan["assessment_id"],cve=cve)["findings"],old["findings"])
+        self.assertEqual(assessment_details(self.engine,proven["assessment_id"],offset=1)["findings"],[])
+        self.assertEqual(len(history(self.engine,self.name)["assessments"]),3)
