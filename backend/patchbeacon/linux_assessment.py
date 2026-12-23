@@ -18,7 +18,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
     """
     evidence = evidence or {}
     now = datetime.now(timezone.utc)
-    with engine.connect() as conn:
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         row = conn.execute(text("""
             SELECT details FROM linux_inventory_snapshots WHERE id=:id
         """), {"id": snapshot_id}).scalar_one()
@@ -35,7 +35,8 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         """), {"id": snapshot_id}).scalar_one()
         matches = conn.execute(text("""
             SELECT p.ordinal, p.name, p.version, p.architecture, p.source_name,
-                   p.source_version, p.vendor, r.rule, s.checked_at, s.source
+                   p.source_version, p.vendor, r.rule, s.checked_at, s.source,
+                   r.snapshot_id AS feed_snapshot_id, r.id AS rule_id
             FROM linux_inventory_packages p
             JOIN linux_package_rules r ON ((r.distribution=:distribution AND (r.release=:release OR
                 (r.rule->>'release_scope'='major' AND r.release=split_part(:release, '.', 1))))
@@ -76,8 +77,17 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             if now - row["checked_at"] > timedelta(hours=24):
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
             findings.append(dict(package_ordinal=ordinal, package=package.name,
-                installed_version=package.version, cve=rule.cve, vendor_source=row["source"],
+                installed_version=package.version, architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
+                feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
+                rule_id=row["rule_id"], rule=asdict(rule),
                 fixed_version=rule.fixed_version, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
+        feed_versions = [dict(source=r["source"],snapshot_id=r["snapshot_id"],checked_at=r["checked_at"].isoformat(),
+                              sha256=r["sha256"],recently_checked=now-timedelta(hours=24)<=r["checked_at"]<=now+timedelta(minutes=5))
+                         for r in conn.execute(text("""
+                            SELECT s.source,s.snapshot_id,s.checked_at,f.sha256
+                            FROM linux_feed_state s JOIN linux_feed_snapshots f ON f.id=s.snapshot_id
+                            ORDER BY s.source
+                         """)).mappings()]
         cve_refs = {}
         cves = sorted({item["cve"] for item in findings})
         if cves:
@@ -101,7 +111,8 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             if candidates:
                 update_candidates.append(dict(package_ordinal=row["ordinal"],package=package.name,
                     installed_version=package.version,candidates=candidates))
-    return dict(snapshot_id=snapshot_id, distribution=distro.id, release=distro.release,
+    return dict(snapshot_id=snapshot_id, assessed_at=now.isoformat(), feed_versions=feed_versions,
+                distribution=distro.id, release=distro.release,
                 installed_packages=total, packages_with_rules=len(matched),
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
                 repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k not in ("candidates","installed_origins")},
