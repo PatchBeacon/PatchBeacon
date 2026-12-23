@@ -1,0 +1,104 @@
+name: Ubuntu 26.04 installer
+
+on:
+  push:
+    paths:
+      - 'deploy/install-ubuntu-26.04.sh'
+      - '.github/workflows/installer-ubuntu.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Syntax and option checks
+        run: |
+          bash -n deploy/install-ubuntu-26.04.sh
+          bash deploy/install-ubuntu-26.04.sh --help
+      - name: Install using native Ubuntu packages and systemd
+        run: sudo bash deploy/install-ubuntu-26.04.sh --revision "$GITHUB_SHA" --no-initial-import
+      - name: Verify default account and mandatory password change
+        shell: bash
+        run: |
+          sudo python3 - <<'PY'
+          import json, ssl, urllib.request, urllib.error, secrets
+          ctx=ssl.create_default_context(cafile="/etc/patchbeacon/tls/server.crt")
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx))
+          base="https://localhost:8443/api/v1"
+          def call(path, body=None, token=None, status=200):
+              headers={"Content-Type":"application/json"}
+              if token: headers["Authorization"]="Bearer "+token
+              req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+              try:
+                  with opener.open(req,timeout=10) as r:
+                      assert r.status==status
+                      return json.load(r)
+              except urllib.error.HTTPError as e:
+                  assert e.code==status,(e.code,status)
+          session=call("/auth/login",{"username":"Admin","password":"Administrator"})
+          token=session["access_token"]
+          assert session["must_change_password"]
+          assert call("/auth/me",token=token)["username"]=="Admin"
+          call("/hosts",token=token,status=403)
+          call("/auth/password",{"old_password":"Administrator","new_password":"Administrator"},token,status=400)
+          new=secrets.token_urlsafe(32)
+          call("/auth/password",{"old_password":"Administrator","new_password":new},token)
+          call("/auth/me",token=token,status=401)
+          s=call("/auth/login",{"username":"Admin","password":new})
+          assert not s["must_change_password"]
+          assert call("/overview",token=s["access_token"])["hosts"]==0
+          from pathlib import Path
+          p=Path("/run/patchbeacon-ci-password")
+          p.touch(mode=0o600)
+          p.write_text(new)
+          print("INSTALLER_FIRST_LOGIN_OK")
+          PY
+      - name: Rerun and verify existing credentials preserved
+        run: |
+          sudo bash deploy/install-ubuntu-26.04.sh --revision "$GITHUB_SHA" --no-initial-import --allow-cidr 192.0.2.0/24
+          sudo python3 - <<'PY'
+          import json, ssl, urllib.request, urllib.error
+          from pathlib import Path
+          p=Path("/run/patchbeacon-ci-password")
+          try:
+              ctx=ssl.create_default_context(cafile="/etc/patchbeacon/tls/server.crt")
+              req=urllib.request.Request("https://localhost:8443/api/v1/auth/login",
+                  data=json.dumps(dict(username="Admin",password=p.read_text())).encode(),
+                  headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as r:
+                  assert not json.load(r)["must_change_password"]
+              req=urllib.request.Request(req.full_url,
+                  data=json.dumps(dict(username="Admin",password="Administrator")).encode(),
+                  headers={"Content-Type":"application/json"})
+              try:
+                  urllib.request.urlopen(req,context=ctx,timeout=10)
+                  raise AssertionError("Default password was restored")
+              except urllib.error.HTTPError as e:
+                  assert e.code==401
+              print("INSTALLER_RERUN_OK")
+          finally:
+              p.unlink(missing_ok=True)
+          PY
+          sudo systemctl is-active patchbeacon-api.service apache2
+          sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
+      - name: Diagnostic service state on failure
+        if: failure()
+        run: |
+          sudo systemctl status patchbeacon-api.service apache2 postgresql --no-pager || true
+          sudo journalctl -u patchbeacon-api.service -u apache2 -n 50 --no-pager || true
