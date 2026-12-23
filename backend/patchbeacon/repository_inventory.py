@@ -17,6 +17,7 @@ class RepositoryReport:
     repositories: list[dict] = field(default_factory=list)
     candidates: list[dict] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
+    installed_origins: list[dict] = field(default_factory=list)
     mode: str = "cache_only"
 
 def label(value):
@@ -107,18 +108,19 @@ def candidate(name, arch, version, repo, selected=False, source="", source_versi
     return dict(name=name, architecture=arch, version=version, repository_id=repo,
                 selected=selected, source_name=source, source_version=source_version)
 
-def apt_policy(raw):
-    """Only policy-selected versions actually listed in cached repositories."""
-    name, version, active = "", "", False
+def apt_policy(raw, *, all_versions=False):
+    """Read policy-selected candidates, optionally all cached version rows."""
+    name, version, listed, active = "", "", "", False
     for line in raw.splitlines():
         if line and not line[0].isspace() and line.endswith(":"):
-            name, version, active = line[:-1], "", False
+            name, version, listed, active = line[:-1], "", "", False
         elif line.strip().startswith("Candidate:"):
             version = line.split(":", 1)[1].strip()
         elif name and version and version != "(none)":
             match = re.match(r"^\s+(?:\*\*\*\s+)?(\S+)\s+-?[0-9]+\s*$", line)
             if match:
-                active = match[1] == version
+                listed = match[1]
+                active = all_versions or listed == version
                 continue
             if active:
                 match = re.match(r"^\s+-?[0-9]+\s+(\S+)\s+(\S+)\s+(\S+)\s+Packages\s*$", line)
@@ -126,10 +128,21 @@ def apt_policy(raw):
                     uri, suite_component, arch = match.groups()
                     suite, _, component = suite_component.partition("/")
                     base, sep, requested_arch = name.partition(":")
-                    row = candidate(base, requested_arch if sep else arch, version,
-                                    apt_id(uri, suite, component), True)
+                    row = candidate(base, requested_arch if sep else arch, listed,
+                                    apt_id(uri, suite, component), listed == version)
                     if row:
                         yield row
+
+def apt_effective_sources(raw):
+    """APT's package-file list includes cached sources in custom config locations."""
+    for line in raw.splitlines():
+        match = re.match(r"^\s+-?[0-9]+\s+(\S+)\s+(\S+)\s+(\S+)\s+Packages\s*$",line)
+        if match:
+            uri, suite_component, _ = match.groups()
+            suite, _, component = suite_component.partition("/")
+            yield dict(id=apt_id(uri,suite,component),endpoints=[endpoint(uri)],
+                       suite=label(suite),component=label(component) if component else "",
+                       enabled=None,kind="deb",observed_in_cache=True)
 
 def apt_source_versions(raw):
     """Use the package record's explicit Source field; preserve source version."""
@@ -155,7 +168,7 @@ def rpm_candidates(raw):
         if row:
             yield row
 
-def yum_list_candidates(raw):
+def yum_list_candidates(raw, *, installed=False):
     """Fallback for RHEL 7 without yum-utils; accept only name.arch rows."""
     for line in raw.splitlines():
         fields = line.split()
@@ -164,11 +177,26 @@ def yum_list_candidates(raw):
         name, arch = fields[0].rsplit(".", 1)
         if arch not in ("x86_64","i686","i386","aarch64","ppc64","ppc64le","s390x","noarch","armv7hl"):
             continue
-        if not NAME.fullmatch(fields[2]):
+        repo = fields[2]
+        if installed:
+            if not repo.startswith("@") or repo in ("@System","@commandline","@anaconda"):
+                continue
+            repo = repo[1:]
+        if not NAME.fullmatch(repo):
             continue
-        row = candidate(name,arch,fields[1],label(fields[2]))
+        row = candidate(name,arch,fields[1],label(repo))
         if row:
             yield row
+
+def zypper_repositories(raw):
+    root = fromstring(raw)
+    for item in root.iter("repo"):
+        if not item.get("alias"):
+            continue
+        enabled = item.get("enabled","").lower()
+        urls = [endpoint(node.text.strip()) for node in item.iter("url") if node.text and node.text.strip()]
+        yield dict(id=label(item.get("alias")), enabled=True if enabled in ("1","true","yes") else
+                   False if enabled in ("0","false","no") else None, endpoints=urls, effective=True)
 
 def zypper_candidates(raw):
     root = fromstring(raw)
@@ -222,6 +250,11 @@ def collect_repositories(run, distro, packages):
         if raw is not None:
             for path, block in config_blocks(raw):
                 report.repositories.extend(apt_sources(block, path.endswith(".sources")))
+        effective = attempt("apt_effective_sources_unavailable", ("apt-cache","-o","Dir::Cache::pkgcache=",
+            "-o","Dir::Cache::srcpkgcache=","policy"))
+        if effective is not None:
+            configured = {r["id"] for r in report.repositories}
+            report.repositories.extend(r for r in apt_effective_sources(effective) if r["id"] not in configured)
         specs = sorted({p.name + ":" + p.architecture for p in packages
                         if NAME.fullmatch(p.name) and NAME.fullmatch(p.architecture)})
         for offset in range(0,len(specs),100):
@@ -230,7 +263,13 @@ def collect_repositories(run, distro, packages):
                 "-o","Dir::Cache::srcpkgcache=","policy",*batch))
             if policy is None:
                 continue
-            candidates = list(apt_policy(policy))
+            all_rows = list(apt_policy(policy, all_versions=True))
+            candidates = [row for row in all_rows if row["selected"]]
+            for row in all_rows:
+                for pkg in packages:
+                    if pkg.name == row["name"] and pkg.version == row["version"] and (pkg.architecture == row["architecture"] or pkg.architecture == "all"):
+                        report.installed_origins.append(dict(name=pkg.name,architecture=pkg.architecture,
+                            version=pkg.version,repository_id=row["repository_id"],kind="cached_same_version"))
             details = attempt("apt_candidate_source_unavailable", ("apt-cache","-o","Dir::Cache::pkgcache=",
                 "-o","Dir::Cache::srcpkgcache=","--no-all-versions","show",*batch))
             mapping = {}
@@ -255,6 +294,14 @@ def collect_repositories(run, distro, packages):
                 except configparser.Error:
                     report.issues.append("rpm_config_parse_error")
         if distro.id in ("sles","opensuse"):
+            raw = attempt("zypper_effective_sources_unavailable", ("zypper","--non-interactive","--no-refresh","--xmlout","repos","--uri"))
+            if raw is not None:
+                try:
+                    effective = list(zypper_repositories(raw))
+                    ids = {r["id"] for r in effective}
+                    report.repositories = [r for r in report.repositories if r["id"] not in ids] + effective
+                except (ValueError, ParseError, DefusedXmlException):
+                    report.issues.append("zypper_repo_xml_invalid")
             raw = attempt("zypper_cache_unavailable", ("zypper","--non-interactive","--no-refresh","--xmlout","list-updates"))
             if raw is not None:
                 try:
@@ -276,6 +323,17 @@ def collect_repositories(run, distro, packages):
                     raw = attempt("yum_cache_unavailable", ("yum","-C","-q","--showduplicates","list","available",*batch))
                     if raw is not None:
                         report.candidates.extend(yum_list_candidates(raw))
+            legacy = distro.id == "rhel" and distro.release.split(".")[0] == "7"
+            if legacy:
+                raw = attempt("yum_installed_origin_unavailable", ("yum","-C","-q","list","installed"))
+                origin_rows = list(yum_list_candidates(raw,installed=True)) if raw is not None else []
+            else:
+                raw = attempt("dnf_installed_origin_unavailable", ("dnf","-C","-q","repoquery","--installed",
+                    "--qf","%{name}|%{epoch}:%{version}-%{release}|%{arch}|%{from_repo}"))
+                origin_rows = list(rpm_candidates(raw)) if raw is not None else []
+            for row in origin_rows:
+                report.installed_origins.append(dict(name=row["name"],architecture=row["architecture"],
+                    version=row["version"],repository_id=row["repository_id"],kind="package_manager_record"))
     else:
         raw = attempt("pacman_config_unavailable", ("pacman-conf","--repo-list"))
         if raw is not None:
@@ -289,11 +347,19 @@ def collect_repositories(run, distro, packages):
         if raw is not None:
             report.candidates.extend(pacman_candidates(raw))
 
+    if distro.family == "pacman":
+        installed_versions = {(p.name,p.version):p for p in packages}
+        for row in report.candidates:
+            pkg = installed_versions.get((row["name"],row["version"]))
+            if pkg:
+                report.installed_origins.append(dict(name=pkg.name,architecture=pkg.architecture,version=pkg.version,
+                    repository_id=row["repository_id"],kind="cached_same_version"))
+    report.installed_origins = list({repr(row):row for row in report.installed_origins}.values())
     # Only installed names; keep unknown repository mappings visible, not trusted.
     installed = set(names)
     report.candidates = list({repr(row):row for row in report.candidates if row["name"] in installed}.values())
     configured = {r["id"] for r in report.repositories}
-    for rid in sorted({c["repository_id"] for c in report.candidates} - configured):
+    for rid in sorted(({c["repository_id"] for c in report.candidates} | {c["repository_id"] for c in report.installed_origins}) - configured):
         report.repositories.append(dict(id=rid,enabled=None,endpoints=[],observed_in_cache=True))
     report.issues = sorted(set(report.issues))
     return report
