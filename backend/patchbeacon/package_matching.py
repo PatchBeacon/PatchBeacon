@@ -31,6 +31,8 @@ class Rule:
     source: str = ""
     observed_affected_version: str | None = None
     variant: str | None = None
+    release_scope: str = "exact"
+    scope_key: str | None = None
 
 @dataclass(frozen=True)
 class Finding:
@@ -43,14 +45,18 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
              *, origin_verified: bool = False,
              candidate_version: str | None = None,
              candidate_scope_verified: bool = False,
-             repository_checked: bool = False) -> Finding:
+             repository_checked: bool = False,
+             verified_scopes: tuple[str, ...] = ()) -> Finding:
     unknown = FixAvailability.UNKNOWN
-    if distro.id != rule.distribution or distro.release != rule.release:
+    release = distro.release.split(".", 1)[0] if rule.release_scope == "major" else distro.release
+    if rule.release_scope not in ("major", "exact") or distro.id != rule.distribution or release != rule.release:
         return Finding(Status.UNKNOWN, unknown, "distribution_scope_mismatch")
     if rule.variant and rule.variant != distro.variant:
         return Finding(Status.UNKNOWN, unknown, "distribution_variant_mismatch")
     if rule.architecture and rule.architecture != package.architecture:
         return Finding(Status.UNKNOWN, unknown, "architecture_mismatch")
+    if rule.scope_key and rule.scope_key not in verified_scopes:
+        return Finding(Status.UNKNOWN, unknown, "unverified_vendor_product_stream")
     if not rule.scope_verified or not origin_verified:
         return Finding(Status.UNKNOWN, unknown, "unverified_package_or_advisory_scope")
     if rule.package_kind == "source" and distro.family == "deb":
