@@ -203,10 +203,14 @@ def scan_status(report):
         names=()
     else:
         names=("osv-"+distro,)
-    has_feed=any(f["recently_checked"] and any(f["source"]==n or (n.endswith("-") and f["source"].startswith(n))
+    scope_sources=set(report.get("scope_rule_sources",[]))
+    has_feed=any(f["recently_checked"] and f["source"] in scope_sources and any(f["source"]==n or (n.endswith("-") and f["source"].startswith(n))
         for n in names) for f in report["feed_versions"])
     observation=report.get("repository_observation")
-    if (not has_feed or any(f["status"]=="UNKNOWN" for f in report["findings"])
+    unverified_live=bool(observation and observation.get("mode")=="cache_and_live" and any(
+        r.get("enabled") is True and r.get("kind")!="deb-src" and r.get("live_index_status")!="FETCHED"
+        for r in observation.get("repositories",[])))
+    if (not has_feed or unverified_live or any(f["status"]=="UNKNOWN" for f in report["findings"])
             or observation is None or observation.get("issues")):
         return "PARTIAL"
     return "COMPLETED"
