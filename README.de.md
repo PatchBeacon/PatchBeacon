@@ -10,6 +10,7 @@ Zentrale Plattform zur Überwachung von Schwachstellen und Sicherheitsupdates in
 
 Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, PostgreSQL 18, konfigurierbaren BSI-Datenquellen, vollständiger erfasster Revisionshistorie und einem systemd-Timer mit 30 Minuten Intervall. PatchBeacon umfasst inzwischen Linux-Host-Scans, Repository Intelligence, Benachrichtigungen, eine versionierte REST-API und eine zweisprachige Apache-Weboberfläche. PatchBeacon ist noch nicht produktionsreif.
 
+- [Automatischer Ubuntu-Server-26.04-Installer](docs/de/ubuntu-installer.md)
 - [Installation und Konfiguration](docs/de/installation.md)
 - [Backend-Architektur](docs/de/architecture.md)
 - [Englische Dokumentation](docs/en/installation.md)
