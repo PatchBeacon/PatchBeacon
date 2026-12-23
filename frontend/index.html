@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>PatchBeacon</title>
+  <link rel="icon" href="/assets/beacon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="PatchBeacon"><img src="/assets/beacon.svg" alt="" width="34" height="34"><span>Patch<span class="accent">Beacon</span><small data-i18n="tagline">Linux security monitoring</small></span></a>
+    <div class="top-actions">
+      <label class="sr-only" for="language" data-i18n="language">Language</label>
+      <select id="language"><option value="en">English</option><option value="de">Deutsch</option></select>
+      <button id="theme" type="button" class="secondary" data-i18n="theme">Theme</button>
+      <span id="identity" hidden></span><button id="logout" type="button" hidden data-i18n="logout">Sign out</button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section id="login" class="login-layout">
+      <div class="login-intro"><div class="eyebrow">PATCHBEACON / 01</div><h1 data-i18n="welcome">Know what needs patching.</h1><p data-i18n="intro">Monitor Linux hosts, vulnerability evidence and trusted package availability from one place.</p><div class="login-note" data-i18n="onprem">Self-hosted. Agentless. Evidence-driven.</div></div>
+      <form id="login-form" class="panel login-form">
+        <h2 data-i18n="login">Sign in</h2>
+        <p class="muted" data-i18n="login_hint">Use your local PatchBeacon account.</p>
+        <label><span data-i18n="username">Username</span><input name="username" required maxlength="64" autocomplete="username"></label>
+        <label><span data-i18n="password">Password</span><input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
+        <button type="submit" data-i18n="login">Sign in</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <aside class="sidebar"><div class="eyebrow" data-i18n="workspace">WORKSPACE</div><nav id="nav" aria-label="Navigation"></nav><div class="sidebar-footer"><span class="dot"></span> <span data-i18n="selfhosted">Self-hosted instance</span></div></aside>
+      <section class="content" aria-labelledby="page-title">
+        <div class="page-header"><div><div class="eyebrow" id="breadcrumb">PATCHBEACON</div><h1 id="page-title"></h1><p id="page-description" class="muted"></p></div><div id="page-actions" class="actions"></div></div>
+        <div id="notice" role="status" aria-live="polite"></div>
+        <div id="view" aria-busy="false"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title"><div class="dialog-header"><h2 id="modal-title"></h2><button id="modal-close" type="button" class="secondary" data-i18n="close">Close</button></div><div id="modal-body"></div></dialog>
+  <footer class="footer">PatchBeacon <span>·</span> <span data-i18n="preview">Development preview — not a security guarantee.</span></footer>
+</body>
+</html>
