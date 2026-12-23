@@ -44,7 +44,7 @@ After changing the initial password, rerun with the same options plus an explici
 sudo bash install-ubuntu-26.04.sh --server-name patchbeacon.example.internal --allow-cidr 192.168.10.0/24
 ```
 
-Substitute your actual management network; multiple --allow-cidr options are permitted. Requests outside these networks (except local access) are denied by Apache. The installer refuses remote exposure while any enabled initial-password account is pending. It does not change firewall rules. A listener/configuration change can briefly restart Apache, affecting other sites on the server. An existing TLS site and firewall are not automatically removed. Use --port to select a free dedicated port; default 8443. For an existing trusted certificate provide both --tls-cert and --tls-key using absolute paths; the certificate must be trusted by the server's system CA store and match --server-name. The installer never disables certificate verification. Provide the same options on each rerun, otherwise the listener defaults to local access.
+Substitute your actual management network; multiple --allow-cidr options are permitted. Requests outside these networks (except local access) are denied by Apache. The installer refuses remote exposure while any enabled initial-password account is pending. It does not change firewall rules. A dedicated patchbeacon-web.service Apache instance uses its own configuration and listener. It does not reload, stop or alter the system Apache sites, ports.conf or firewall. A rerun briefly interrupts PatchBeacon itself. Use --port to select a free dedicated port; default 8443. For an existing trusted certificate provide both --tls-cert and --tls-key using absolute paths; the certificate must be trusted by the server's system CA store and match --server-name. The installer never disables certificate verification. Provide the same options on each rerun, otherwise the listener defaults to local access.
 
 ## Paths and operation
 
@@ -56,12 +56,12 @@ Substitute your actual management network; multiple --allow-cidr options are per
 | /etc/patchbeacon/trusted-keys | Repository trust keys |
 | /etc/patchbeacon/secrets | Local notification/repository secrets |
 | /var/www/patchbeacon | Static frontend only |
-| /etc/apache2/sites-available/patchbeacon.conf | Dedicated HTTPS configuration |
+| /etc/patchbeacon/apache.conf | Dedicated HTTPS configuration |
 | /var/backups/patchbeacon | Root-only pre-migration database dumps |
 
 ```bash
 systemctl list-timers 'patchbeacon-*'
-systemctl status patchbeacon-api.service apache2
+systemctl status patchbeacon-api.service patchbeacon-web.service
 journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -f
 ```
 
