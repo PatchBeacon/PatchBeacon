@@ -65,3 +65,7 @@ Migration 0010 ergänzt stabile Host-IDs, Scan-Lebenszyklen und fortgeschriebene
 ## Notification Engine
 
 Migration 0011 ergänzt deduplizierte Ereignisse, Kanalregistrierung und eine dauerhafte Versandwarteschlange. Verwalteter Scan-Abschluss und Ereignisse werden gemeinsam gespeichert; ein separater systemd-Dispatcher versendet aktivierte TLS-SMTP- oder signierte HTTPS-Webhook-Benachrichtigungen mit begrenzten Wiederholungsversuchen. Siehe [Benachrichtigungen](notifications.md).
+
+## API und überwachte Worker-Prozesse
+
+Migration 0012 ergänzt optionale Host-Timeouts, persistente Scan-Anforderungen, lokale Benutzer, gehashte Sitzungen, Anmeldelimits und administrative Audit-Einträge. Der Scheduler überwacht eigene Linux-Prozessgruppen mit einem Standard-Timeout von 600 Sekunden pro Host. FastAPI stellt versionierte JSON-Routen mit instanzweiten Admin-/Operator-/Viewer-Rollen bereit; Uvicorn lauscht nur auf Loopback hinter Apache HTTPS. API-Anfragen planen Scans ein, statt selbst SSH auszuführen. Siehe [REST-API](rest-api.md).
