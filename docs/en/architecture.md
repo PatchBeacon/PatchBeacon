@@ -30,3 +30,24 @@ Treat downloaded documents as untrusted input. Never execute embedded content or
 ## Deployment
 
 The application requires no Apache server for ingestion. Apache will serve the future web frontend. PostgreSQL may run locally or on a separate server. The systemd service runs with an unprivileged user and a timer triggers every 30 minutes. A PostgreSQL advisory lock prevents overlapping runs.
+
+## Normalized advisory data
+
+Migrations 0004 and 0005 derive relational projections from every stored revision, including older revisions. The original JSON and bytes remain unchanged. Products retain their branch hierarchy and CSAF 2.0 relationships or CSAF 2.1 product paths. The indexed revision_product_identifiers table stores all CPE and PURL identifiers (including multiple PURLs in CSAF 2.1). Product IDs are document-local and must always be joined with revision_id.
+
+Product status, CVSS v2/v3/v4 metrics and remediations retain their vulnerability ordinal and product scope. The revision_remediation_products view expands explicitly listed product groups and removes duplicate assignments; unscoped or unresolved targets are not inferred to apply to every product. The latest_advisory_revisions view selects by release date, then import time and revision ID, so a late-arriving older revision cannot displace a newer one. This is a deterministic selection rule, not a global CVE severity ranking.
+
+Example: find products reported affected in the latest revision of each advisory:
+
+```sql
+SELECT v.cve_id, p.name, s.status
+FROM latest_advisory_revisions l
+JOIN revision_product_statuses s ON s.revision_id = l.revision_id
+JOIN revision_vulnerabilities v ON v.revision_id = s.revision_id
+  AND v.ordinal = s.vulnerability_ordinal
+JOIN revision_products p ON p.revision_id = s.revision_id
+  AND p.product_id = s.product_id
+WHERE s.status = 'known_affected';
+```
+
+A vendor_fix remediation is a publisher's statement, not proof that a package is available in a particular Linux repository or installed on a host. Package manager version comparison and host/repository correlation remain separate future components. Non-CVSS metrics remain in the original document.
