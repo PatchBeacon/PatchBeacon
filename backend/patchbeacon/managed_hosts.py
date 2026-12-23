@@ -15,6 +15,7 @@ from .repository_live import collect_live
 from .linux_storage import save_inventory
 from .linux_assessment import assess_snapshot
 from .assessment_history import persist_assessment
+from .notification_events import record_events
 from .release_policy import supported_release
 
 LOG=logging.getLogger(__name__)
@@ -235,8 +236,9 @@ def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
         status=scan_status(report)
         with conn.begin():
             aid=persist_assessment(conn,report,scan_run_id=rid)
+            events=record_events(conn,aid,config.host_key,report)
             finish(conn,rid,config,status,"done")
-        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid)
+        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events)
     except Exception as exc:
         # Never expose credentials, command lines or remote output in history.
         code=type(exc).__name__
