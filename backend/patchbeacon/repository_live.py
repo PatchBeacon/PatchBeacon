@@ -1,0 +1,298 @@
+"""Live verification of explicitly approved repository endpoints.
+
+Never install packages or follow arbitrary discovered URLs. Signed repository
+membership, download integrity and distribution CVE applicability are separate.
+"""
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+import base64
+import hashlib
+import io
+import re
+import tarfile
+import tomllib
+from urllib.parse import urlsplit
+import httpx
+from defusedxml.ElementTree import fromstring
+from .fedora_sources import bounded_xml
+from .repository_inventory import candidate, endpoint, paragraphs, NAME
+from .repository_trust import KeyVerifier, checked_digest, relative_url
+from .linux_versions import compare_versions
+from .transport import PublicClient
+
+INDEX_LIMIT = 128*1024*1024
+ARTIFACT_LIMIT = 64*1024*1024
+MAX_REPOS = 64
+MAX_ROWS = 100000
+
+def get(client,url,limit=INDEX_LIMIT):
+    return client.get(url,max_bytes=limit).content
+
+def optional(client,url,limit=2*1024*1024):
+    try:
+        return get(client,url,limit)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (404,410):
+            return None
+        raise
+
+def safe_base(url):
+    p = urlsplit(url)
+    if p.scheme != "https" or not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment:
+        raise ValueError("Approved live base must be HTTPS without credentials")
+    return url.rstrip("/")+"/"
+
+def timestamp(value):
+    dt = parsedate_to_datetime(value)
+    if dt.tzinfo is None:
+        raise ValueError("Missing timezone in release metadata")
+    return dt
+
+def apt_index(client,policy,verifier,now):
+    base = safe_base(policy["base_url"])
+    suite, component, arch = (policy[k] for k in ("suite","component","architecture"))
+    if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*",v) for v in (suite,component,arch)):
+        raise ValueError("Unsupported APT suite/component/architecture")
+    release_base = relative_url(base,"dists/"+suite)+"/"
+    inrelease = get(client,relative_url(release_base,"InRelease"),4*1024*1024)
+    content, signers = verifier.verify(inrelease)
+    release = next(paragraphs(content.decode("utf-8")))
+    if suite not in (release.get("suite"),release.get("codename")):
+        raise ValueError("APT release identity mismatch")
+    if component not in release.get("components","").split() or arch not in release.get("architectures","").split():
+        raise ValueError("APT component or architecture not advertised")
+    date = timestamp(release["date"])
+    max_age = timedelta(days=int(policy.get("max_metadata_age_days",30)))
+    if date > now+timedelta(minutes=5) or now-date > max_age:
+        raise ValueError("APT release metadata outside freshness policy")
+    if release.get("valid-until") and timestamp(release["valid-until"]) <= now:
+        raise ValueError("APT release metadata expired")
+    hashes = {}
+    for line in release.get("sha256","").split():
+        pass
+    values = release.get("sha256","").split()
+    if len(values)%3:
+        raise ValueError("Invalid APT SHA256 manifest")
+    for i in range(0,len(values),3):
+        digest,size,path = values[i:i+3]
+        hashes[path] = (digest,int(size))
+    prefix = f"{component}/binary-{arch}/Packages"
+    path = next((p for p in (prefix+".xz",prefix+".gz",prefix+".zst",prefix) if p in hashes),None)
+    if path is None:
+        raise ValueError("No supported signed APT package index")
+    digest,size = hashes[path]
+    if not 0 <= size <= INDEX_LIMIT:
+        raise ValueError("APT index too large")
+    if release.get("acquire-by-hash","").lower()=="yes":
+        by_hash = path.rsplit("/",1)[0]+"/by-hash/SHA256/"+digest
+        raw = optional(client,relative_url(release_base,by_hash),INDEX_LIMIT)
+        if raw is None:
+            raw = get(client,relative_url(release_base,path))
+    else:
+        raw = get(client,relative_url(release_base,path))
+    checked_digest(raw,"sha256",digest,size)
+    for item in paragraphs(bounded_xml(raw).decode("utf-8")):
+        if not all(item.get(k) for k in ("package","version","architecture","filename","sha256","size")):
+            continue
+        name,version,pkgarch = item["package"],item["version"],item["architecture"]
+        if pkgarch not in (arch,"all"):
+            continue
+        source = re.fullmatch(r"([A-Za-z0-9.+-]+)(?: \(([^()]+)\))?",item.get("source",name))
+        row = candidate(name,pkgarch,version,policy["repository_id"],False,
+            source[1] if source else "",(source[2] or version) if source else "")
+        if row:
+            yield row, dict(path=item["filename"],algorithm="sha256",digest=item["sha256"],
+                size=int(item["size"]),signers=signers,metadata_signed=True,
+                metadata_date=date.isoformat(),signature=None)
+
+def rpm_index(client,policy,verifier,now):
+    base = safe_base(policy["base_url"])
+    raw = get(client,relative_url(base,"repodata/repomd.xml"),4*1024*1024)
+    sig = optional(client,relative_url(base,"repodata/repomd.xml.asc"))
+    signers = verifier.verify(raw,sig)[1] if sig is not None else []
+    ns = "{http://linux.duke.edu/metadata/repo}"
+    root = fromstring(raw)
+    entry = next((e for e in root.findall(ns+"data") if e.get("type")=="primary"),None)
+    if entry is None:
+        raise ValueError("Missing RPM primary index")
+    loc,checksum,size = (entry.find(ns+k) for k in ("location","checksum","size"))
+    if loc is None or checksum is None or size is None:
+        raise ValueError("Incomplete RPM index reference")
+    data = get(client,relative_url(base,loc.get("href","")))
+    checked_digest(data,checksum.get("type"),checksum.text,int(size.text))
+    common = "{http://linux.duke.edu/metadata/common}"
+    root = fromstring(bounded_xml(data))
+    for item in root.findall(common+"package"):
+        name,arch = (item.findtext(common+k,"") for k in ("name","arch"))
+        version,location,cs,sz = (item.find(common+k) for k in ("version","location","checksum","size"))
+        if any(v is None for v in (version,location,cs,sz)) or arch in ("src","nosrc"):
+            continue
+        evr = f"{version.get('epoch','0')}:{version.get('ver','')}-{version.get('rel','')}"
+        row = candidate(name,arch,evr,policy["repository_id"])
+        if row and cs.get("type") in ("sha256","sha384","sha512"):
+            yield row, dict(path=location.get("href",""),algorithm=cs.get("type"),digest=cs.text,
+                size=int(sz.get("package")),signers=signers,metadata_signed=bool(signers),
+                metadata_date=None,signature=None)
+
+def tar_members(raw):
+    # No extraction to disk and no symlink or device traversal.
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(bounded_xml(raw)),mode="r:") as archive:
+        for index,member in enumerate(archive):
+            if index>300000:
+                raise ValueError("Repository archive contains too many entries")
+            if not member.isfile():
+                continue
+            total += member.size
+            if total>256*1024*1024:
+                raise ValueError("Expanded archive too large")
+            yield archive,member
+
+def pacman_index(client,policy,verifier,now):
+    base = safe_base(policy["base_url"])
+    repo = policy.get("database",policy["repository_id"])
+    if not NAME.fullmatch(repo):
+        raise ValueError("Invalid Pacman database name")
+    raw = get(client,relative_url(base,repo+".db"))
+    sig = optional(client,relative_url(base,repo+".db.sig"))
+    signers = verifier.verify(raw,sig)[1] if sig is not None else []
+    for archive,member in tar_members(raw):
+        if not member.name.endswith("/desc") or member.size>1024*1024:
+            continue
+        lines = archive.extractfile(member).read().decode("utf-8").splitlines()
+        fields = {}
+        for i,line in enumerate(lines[:-1]):
+            if re.fullmatch(r"%[A-Z0-9_]+%",line):
+                fields[line.strip("%")] = lines[i+1]
+        if not all(fields.get(k) for k in ("NAME","VERSION","ARCH","FILENAME","SHA256SUM","CSIZE")):
+            continue
+        row = candidate(fields["NAME"],fields["ARCH"],fields["VERSION"],policy["repository_id"])
+        if row:
+            yield row, dict(path=fields["FILENAME"],algorithm="sha256",digest=fields["SHA256SUM"],
+                size=int(fields["CSIZE"]),signers=signers,metadata_signed=bool(signers),
+                metadata_date=None,signature=fields.get("PGPSIG"))
+
+def verify_pacman_identity(payload,row):
+    for archive,member in tar_members(payload):
+        if member.name not in (".PKGINFO","./.PKGINFO") or member.size>1024*1024:
+            continue
+        data = archive.extractfile(member).read().decode("utf-8")
+        fields = dict(line.split(" = ",1) for line in data.splitlines() if " = " in line)
+        if (fields.get("pkgname"),fields.get("pkgver"),fields.get("arch")) == (
+            row["name"],row["version"],row["architecture"]):
+            return
+        raise ValueError("Pacman package identity mismatch")
+    raise ValueError("Pacman package metadata missing")
+
+ADAPTERS = {"deb":apt_index,"rpm":rpm_index,"pacman":pacman_index}
+
+def load_policy(path):
+    with Path(path).open("rb") as stream:
+        data = tomllib.load(stream)
+    policies = data.get("repositories",[])
+    budget = data.get("max_artifacts",20)
+    if not isinstance(budget,int) or not 0 <= budget <= 50 or not isinstance(policies,list) or len(policies)>MAX_REPOS:
+        raise ValueError("Invalid live verification limits")
+    for policy in policies:
+        for key in ("distribution","release","repository_id","base_url","match_url","keyring","fingerprints"):
+            if key not in policy:
+                raise ValueError("Incomplete repository trust policy")
+        safe_base(policy["base_url"])
+        if not isinstance(policy["fingerprints"],list) or not 1<=int(policy.get("max_metadata_age_days",30))<=3650:
+            raise ValueError("Invalid trust policy")
+    return policies,budget
+
+def matches_policy(policy,distro,repo):
+    return (policy["distribution"]==distro.id and policy["release"]==distro.release
+            and policy.get("variant",distro.variant)==distro.variant
+            and policy["repository_id"]==repo["id"] and repo.get("enabled") is True
+            and not repo.get("trust_override")
+            and any(all(e.get(k)==v for k,v in endpoint(policy["match_url"]).items())
+                    for e in repo.get("endpoints",[])))
+
+def verify_artifact(client,policy,verifier,row,info,family):
+    if not 0 < info["size"] <= ARTIFACT_LIMIT:
+        return "SIZE_LIMIT",[]
+    url = relative_url(safe_base(policy["base_url"]),info["path"])
+    payload = get(client,url,ARTIFACT_LIMIT)
+    checked_digest(payload,info["algorithm"],info["digest"],info["size"])
+    if family=="deb":
+        if not info["metadata_signed"]:
+            raise ValueError("Unsigned APT metadata")
+        return "VERIFIED",info["signers"]
+    if family=="rpm":
+        verifier.verify_rpm(payload,row["name"],row["version"],row["architecture"])
+        return "VERIFIED",[]  # rpm verifies against the isolated pinned key database.
+    signature = base64.b64decode(info["signature"],validate=True) if info["signature"] else get(client,url+".sig",2*1024*1024)
+    _,signers = verifier.verify(payload,signature)
+    verify_pacman_identity(payload,row)
+    return "VERIFIED",signers
+
+def collect_live(distro,packages,report,policy_path,*,timeout=60,rate=5,client_factory=PublicClient):
+    policies,budget = load_policy(policy_path)
+    now = datetime.now(timezone.utc)
+    report.mode = "cache_and_live"
+    installed = {}
+    for package in packages:
+        installed.setdefault(package.name,[]).append(package)
+    used = set()
+    live_rows = []
+    with client_factory(timeout,rate) as client:
+        for repo in report.repositories:
+            selected = [p for p in policies if matches_policy(p,distro,repo)]
+            if not selected:
+                continue
+            # One policy per matching endpoint; reject ambiguous mappings.
+            if len(selected)!=1:
+                report.issues.append("live_policy_ambiguous")
+                continue
+            policy = selected[0]
+            key = (repo["id"],policy["base_url"])
+            if key in used:
+                continue
+            used.add(key)
+            try:
+                with KeyVerifier(policy["keyring"],policy["fingerprints"]) as verifier:
+                    newest = {}
+                    for row,info in ADAPTERS[distro.family](client,policy,verifier,now):
+                        for pkg in installed.get(row["name"],[]):
+                            if distro.family!="pacman" and row["architecture"]!=pkg.architecture:
+                                continue
+                            try:
+                                if compare_versions(distro.family,row["version"],pkg.version)<=0:
+                                    continue
+                            except (ValueError,TypeError):
+                                continue
+                            ident = (row["name"],row["architecture"])
+                            old = newest.get(ident)
+                            if old is None or compare_versions(distro.family,row["version"],old[0]["version"])>0:
+                                newest[ident]=(row,info)
+                        if len(newest)>MAX_ROWS:
+                            raise ValueError("Too many live candidates")
+                    repo["live_index_status"]="FETCHED"
+                    repo["live_checked_at"]=now.isoformat()
+                    for row,info in newest.values():
+                        row.update(observation="live",checked_at=now.isoformat(),
+                            metadata_trust="PINNED_SIGNATURE" if info["metadata_signed"] else "UNSIGNED_INDEX",
+                            metadata_signers=info["signers"],metadata_date=info["metadata_date"],
+                            expected_digest=info["digest"],digest_algorithm=info["algorithm"],
+                            artifact_status="NOT_CHECKED",artifact_signers=[])
+                        if budget>0:
+                            budget-=1
+                            try:
+                                status,signers = verify_artifact(client,policy,verifier,row,info,distro.family)
+                                row.update(artifact_status=status,artifact_signers=signers)
+                            except Exception:
+                                row["artifact_status"]="FAILED_OR_UNAVAILABLE"
+                                report.issues.append("live_artifact_verification_failed")
+                        live_rows.append(row)
+            except Exception:
+                repo["live_index_status"]="FAILED_OR_UNVERIFIED"
+                report.issues.append("live_index_verification_failed")
+        for repo in report.repositories:
+            if "live_index_status" not in repo:
+                repo["live_index_status"]="NO_APPROVED_POLICY"
+    report.candidates.extend(live_rows)
+    report.issues=sorted(set(report.issues))
+    return report
