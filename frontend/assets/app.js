@@ -8,7 +8,7 @@ const LIMIT=50;
 const admin=()=>state.user?.role==="admin";
 const canScan=()=>["admin","operator"].includes(state.user?.role);
 const statuses=[["","all"],...["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"].map(x=>[x,x])];
-const link=(text,fn)=>button(text,fn,"link");
+const link=(label,fn)=>{const b=button("detail",fn,"link");b.textContent=String(label);return b;};
 const hostPath=k=>"/hosts/"+segment(k);
 const statusOf=h=>h.scan_requested?"queued":h.last_status||"not_scanned";
 const pageOffset=()=>Number(state.params.offset)||0;
@@ -128,7 +128,7 @@ function tabs(items,current,change){
 }
 function historyTables(data,key){
   const box=el("div",{},panel("history",table(["time","trigger","status","stage","error_code","snapshot"],
-    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),dash(r.stage),dash(r.error_code),dash(r.snapshot_id)]))),
+    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),dash(r.stage),dash(r.error_code),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
     panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
       data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
         number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),
@@ -175,10 +175,10 @@ function findingFilter(params,host,apply){
   f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status")});});return f;
 }
 function findingTable(rows,host=true){
-  return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","status","repository_fix","detail"],
+  return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","status","repository_fix","repo_evidence","detail"],
     rows.map(r=>{const f=r.details;return [...(host?[link(r.host_key,()=>go("host",{host_key:r.host_key,tab:"findings",assessment_id:r.assessment_id}))]:[]),
       link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.installed_version),dash(f.fixed_version),
-      pill(f.status),pill(f.repository_intelligence?.status||f.repository_fix),button("detail",()=>findingDetail(r))];}));
+      pill(f.status),pill(f.repository_fix),pill(f.repository_intelligence?.status),button("detail",()=>findingDetail(r))];}));
 }
 async function findingDetail(row){
   const session=state.token;
@@ -187,7 +187,7 @@ async function findingDetail(row){
     api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30}))]);
   if(session!==state.token)return;
   showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],
-    ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_intelligence?.status||f.repository_fix)]]),
+    ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),
     el("p",{class:"muted"},t("coverage_note")),technical(f,"rule"),
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
     panel("timeline",table(["time","status","detail"],timeline.observations.map(o=>[date(o.assessed_at),
@@ -230,8 +230,8 @@ async function repoReport(snapshotId){
 async function repositories(params){
   const offset=params.offset||0,rows=await api(query("/hosts",{limit:LIMIT,offset}));
   const content=panel("select_host",table(["host_key","host_status","snapshot","repositories"],rows.map(h=>[
-    h.host_key,pill(statusOf(h)),dash(h.last_snapshot_id),button("repositories",()=>go("host",{host_key:h.host_key,tab:"repositories",snapshot_id:h.last_snapshot_id}),
-      "secondary",!h.last_snapshot_id)])));
+    h.host_key,pill(statusOf(h)),dash(h.latest_inventory_id),button("repositories",()=>go("host",{host_key:h.host_key,tab:"repositories",snapshot_id:h.latest_inventory_id}),
+      "secondary",!h.latest_inventory_id)])));
   pager(content,offset,LIMIT,rows.length,o=>go("repositories",{offset:o}));
   return el("div",{},content,admin()?await repositoryConfiguration():null);
 }
