@@ -106,4 +106,4 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 packages_without_rules=total-len(matched), upstream_candidate_packages=len(parent_matched), findings=findings, csaf_references=cve_refs,
                 repository_observation=None if repository_report is None else {k:v for k,v in repository_report.items() if k != "candidates"},
                 repository_update_candidates=update_candidates,
-                coverage_warning="Missing rules do not mean not affected.")
+                coverage_warning="Missing rules do not mean not affected. Repository observations use cached metadata; version matches do not establish provenance or live availability.")
