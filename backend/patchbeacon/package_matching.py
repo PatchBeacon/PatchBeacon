@@ -1,0 +1,81 @@
+"""Conservative distribution-scoped matching with native comparator injection."""
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Callable
+from .linux_inventory import Distribution, Package
+
+class Status(StrEnum):
+    VULNERABLE = "VULNERABLE"
+    PATCHED = "PATCHED"
+    NOT_AFFECTED = "NOT_AFFECTED"
+    UNKNOWN = "UNKNOWN"
+
+class FixAvailability(StrEnum):
+    AVAILABLE = "AVAILABLE"
+    NOT_AVAILABLE = "NOT_AVAILABLE"
+    UNKNOWN = "UNKNOWN"
+
+@dataclass(frozen=True)
+class Rule:
+    cve: str
+    distribution: str
+    release: str
+    package: str
+    package_kind: str
+    state: str
+    fixed_version: str | None = None
+    architecture: str | None = None
+    # True only after validating product stream, repository provenance, and
+    # any conditions in the original vendor data.
+    scope_verified: bool = False
+    source: str = ""
+
+@dataclass(frozen=True)
+class Finding:
+    status: Status
+    repository_fix: FixAvailability
+    reason: str
+
+def evaluate(distro: Distribution, package: Package, rule: Rule,
+             compare: Callable[[str, str], int],
+             *, origin_verified: bool = False,
+             candidate_version: str | None = None,
+             candidate_scope_verified: bool = False,
+             repository_checked: bool = False) -> Finding:
+    unknown = FixAvailability.UNKNOWN
+    if distro.id != rule.distribution or distro.release != rule.release:
+        return Finding(Status.UNKNOWN, unknown, "distribution_scope_mismatch")
+    if rule.architecture and rule.architecture != package.architecture:
+        return Finding(Status.UNKNOWN, unknown, "architecture_mismatch")
+    if not rule.scope_verified or not origin_verified:
+        return Finding(Status.UNKNOWN, unknown, "unverified_package_or_advisory_scope")
+    if rule.package_kind == "source" and distro.family == "deb":
+        name, installed = package.source_name, package.source_version
+    elif rule.package_kind == "binary":
+        name, installed = package.name, package.version
+    else:
+        return Finding(Status.UNKNOWN, unknown, "unsupported_package_scope")
+    if name != rule.package or not installed:
+        return Finding(Status.UNKNOWN, unknown, "package_scope_mismatch")
+    if rule.state == "not_affected":
+        return Finding(Status.NOT_AFFECTED, unknown, "vendor_not_affected")
+    if rule.state not in ("affected", "fixed"):
+        return Finding(Status.UNKNOWN, unknown, "vendor_status_unknown")
+    if not rule.fixed_version:
+        # An affected statement without a version range is not sufficient
+        # to classify every historically installed version.
+        return Finding(Status.UNKNOWN, unknown, "no_version_boundary")
+    try:
+        if compare(installed, rule.fixed_version) >= 0:
+            return Finding(Status.PATCHED, unknown, "installed_version_meets_vendor_fix")
+        availability = unknown
+        if repository_checked and candidate_scope_verified:
+            if candidate_version is None:
+                availability = FixAvailability.NOT_AVAILABLE
+            elif compare(candidate_version, rule.fixed_version) >= 0:
+                availability = FixAvailability.AVAILABLE
+            else:
+                availability = FixAvailability.NOT_AVAILABLE
+        return Finding(Status.VULNERABLE, availability, "installed_version_below_vendor_fix")
+    except (ValueError, OSError, RuntimeError):
+        return Finding(Status.UNKNOWN, unknown, "version_comparison_failed")
