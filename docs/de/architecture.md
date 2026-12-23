@@ -30,3 +30,24 @@ Heruntergeladene Dokumente sind nicht vertrauenswürdige Eingaben. Eingebettete 
 ## Betrieb
 
 Der Import benötigt keinen Apache-Webserver. Apache ist für das spätere Webfrontend vorgesehen. PostgreSQL kann lokal oder auf einem separaten Server betrieben werden. Der systemd-Dienst verwendet einen unprivilegierten Benutzer, der Timer startet alle 30 Minuten. Eine PostgreSQL-Advisory-Sperre verhindert überlappende Läufe.
+
+## Normalisierte Advisory-Daten
+
+Die Migrationen 0004 und 0005 leiten relationale Tabellen aus sämtlichen gespeicherten Revisionen ab, einschließlich älterer Revisionen. Original-JSON und Originalbytes bleiben unverändert. Produkte behalten ihre Hierarchie und CSAF-2.0-Beziehungen beziehungsweise CSAF-2.1-Produktpfade. Die indizierte Tabelle revision_product_identifiers enthält sämtliche CPE- und PURL-Kennungen (auch mehrere PURLs bei CSAF 2.1). Produkt-IDs sind dokumentlokal und müssen immer zusammen mit revision_id verknüpft werden.
+
+Produktstatus, CVSS-v2/v3/v4-Bewertungen und Remediations behalten ihre Schwachstellenzuordnung und ihren Produktbezug. Die View revision_remediation_products löst explizit genannte Produktgruppen auf und vermeidet doppelte Zuordnungen; fehlende oder nicht auflösbare Zielangaben werden nicht pauschal allen Produkten zugeordnet. Die View latest_advisory_revisions wählt nach Veröffentlichungsdatum, anschließend Importzeit und Revisions-ID. Eine verspätet eintreffende ältere Revision verdrängt damit keine neuere. Dies ist eine deterministische Auswahlregel, keine globale CVE-Schweregradbewertung.
+
+Beispiel: als betroffen gemeldete Produkte in der jeweils neuesten Revision:
+
+```sql
+SELECT v.cve_id, p.name, s.status
+FROM latest_advisory_revisions l
+JOIN revision_product_statuses s ON s.revision_id = l.revision_id
+JOIN revision_vulnerabilities v ON v.revision_id = s.revision_id
+  AND v.ordinal = s.vulnerability_ordinal
+JOIN revision_products p ON p.revision_id = s.revision_id
+  AND p.product_id = s.product_id
+WHERE s.status = 'known_affected';
+```
+
+Eine vendor_fix-Remediation ist eine Aussage des Herausgebers, kein Nachweis dafür, dass ein Paket in einem bestimmten Linux-Repository verfügbar oder auf einem Host installiert ist. Paketmanager-spezifische Versionsvergleiche und die Zuordnung zu Hosts und Repositories folgen separat. Nicht-CVSS-Metriken bleiben im Originaldokument erhalten.
