@@ -16,6 +16,8 @@ The first milestone is a native Python 3.11+ CSAF collector with PostgreSQL 18, 
 - [Backend architecture](docs/en/architecture.md)
 - [German documentation](docs/de/installation.md)
 
+- [Linux monitoring and distribution coverage](docs/en/linux-monitoring.md)
+
 ## License
 
 This project is licensed under the **Source-Available Community License (SACL) v1.0**.
