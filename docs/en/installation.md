@@ -77,8 +77,10 @@ The persistence integration test requires PATCHBEACON_TEST_DATABASE_URL pointing
 
 ## Upgrade an existing backend
 
-Stop all enabled PatchBeacon timers (including the host scan and notification timers) and let active synchronizations and host scans finish before updating. Back up PostgreSQL and the protected configuration. Pull the new code, reinstall the backend in the virtual environment and run alembic upgrade head as the service user with the configured database URL. Migrations 0004/0005 backfill normalized data from existing revisions and may take time on large databases. They require a live database. Re-enable the timer only after migration succeeds. Do not start an old collector against a newly migrated schema or a new collector before migration completes.
+Stop the API service if enabled and all enabled PatchBeacon timers (including the host scan and notification timers) and let active synchronizations and host scans finish before updating. Back up PostgreSQL and the protected configuration. Pull the new code, reinstall the backend in the virtual environment and run alembic upgrade head as the service user with the configured database URL. Migrations 0004/0005 backfill normalized data from existing revisions and may take time on large databases. They require a live database. Re-enable the timer only after migration succeeds. Do not start an old collector against a newly migrated schema or a new collector before migration completes.
 
 For managed monitoring, follow [managed hosts](managed-hosts.md) to register SSH targets and activate patchbeacon-host-scan.timer after upgrading to the latest schema. Install rpm/rpmkeys on the collector if RPM package signature verification is required. Enable the Linux vendor feed timers separately as described in [Linux monitoring](linux-monitoring.md).
 
 For optional outbound notifications, follow [notifications](notifications.md) and enable patchbeacon-notification.timer after configuring recipients and migrating to schema 0011. No outbound notification channel is enabled by default.
+
+To enable the versioned REST API, migrate to schema 0012, install the new Python dependencies, bootstrap a local administrator and follow [REST API](rest-api.md) for the loopback Uvicorn service and Apache HTTPS proxy. Update the installed host-scan unit to remove its aggregate timeout and reload systemd.
