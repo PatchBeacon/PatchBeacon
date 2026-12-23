@@ -87,6 +87,8 @@ def rpm_sources(raw):
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.read_string(raw)
     for section in parser.sections():
+        if section.lower() == "main":
+            continue
         data = parser[section]
         urls = []
         for field in ("baseurl", "mirrorlist", "metalink"):
@@ -153,6 +155,21 @@ def rpm_candidates(raw):
         if row:
             yield row
 
+def yum_list_candidates(raw):
+    """Fallback for RHEL 7 without yum-utils; accept only name.arch rows."""
+    for line in raw.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or "." not in fields[0]:
+            continue
+        name, arch = fields[0].rsplit(".", 1)
+        if arch not in ("x86_64","i686","i386","aarch64","ppc64","ppc64le","s390x","noarch","armv7hl"):
+            continue
+        if not NAME.fullmatch(fields[2]):
+            continue
+        row = candidate(name,arch,fields[1],label(fields[2]))
+        if row:
+            yield row
+
 def zypper_candidates(raw):
     root = fromstring(raw)
     for item in root.iter("update"):
@@ -178,7 +195,7 @@ APT_CONFIG = """for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /e
 printf '\\n@@PB_FILE@@%s\\n' "$f"
 cat -- "$f" || exit 1
 done"""
-RPM_CONFIG = """for f in /etc/yum.repos.d/*.repo /etc/dnf/repos.d/*.repo /etc/zypp/repos.d/*.repo; do
+RPM_CONFIG = """for f in /etc/yum.conf /etc/dnf/dnf.conf /etc/yum.repos.d/*.repo /etc/dnf/repos.d/*.repo /etc/zypp/repos.d/*.repo; do
 [ -f "$f" ] || continue
 printf '\\n@@PB_FILE@@%s\\n' "$f"
 cat -- "$f" || exit 1
@@ -251,10 +268,14 @@ def collect_repositories(run, distro, packages):
                 if distro.id == "rhel" and distro.release.split(".")[0] == "7":
                     command = ("repoquery","-C","--pkgnarrow=available","--show-duplicates","--qf",fmt,*batch)
                 else:
-                    command = ("dnf","-C","-q","repoquery","--available","--qf",fmt.replace("%{repoid}","%{reponame}"),*batch)
+                    command = ("dnf","-C","-q","repoquery","--available","--qf",fmt,*batch)
                 raw = attempt("rpm_cache_unavailable", command)
                 if raw is not None:
                     report.candidates.extend(rpm_candidates(raw))
+                elif distro.id == "rhel" and distro.release.split(".")[0] == "7":
+                    raw = attempt("yum_cache_unavailable", ("yum","-C","-q","--showduplicates","list","available",*batch))
+                    if raw is not None:
+                        report.candidates.extend(yum_list_candidates(raw))
     else:
         raw = attempt("pacman_config_unavailable", ("pacman-conf","--repo-list"))
         if raw is not None:
