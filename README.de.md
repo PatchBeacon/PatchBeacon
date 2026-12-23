@@ -15,6 +15,7 @@ Der erste Meilenstein umfasst einen nativen CSAF-Importer mit Python ab 3.11, Po
 - [Englische Dokumentation](docs/en/installation.md)
 
 - [Linux-Monitoring und Distributionsabdeckung](docs/de/linux-monitoring.md)
+- [Unterstützte Linux-Releases (ab 2018)](docs/de/supported-linux.md)
 
 ## Lizenz
 
