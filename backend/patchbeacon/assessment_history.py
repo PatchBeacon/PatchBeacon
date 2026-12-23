@@ -42,11 +42,36 @@ def persist_assessment(conn, report, *, scan_run_id=None):
             for i,f in enumerate(findings[offset:offset+500],offset)])
     return aid
 
-def assess_and_store(engine,snapshot_id,evidence=None,*,upstream_release=None):
-    report=assess_snapshot(engine,snapshot_id,evidence,upstream_release=upstream_release)
-    with engine.begin() as conn:
-        aid=persist_assessment(conn,report)
-    return dict(report,assessment_id=aid)
+def assess_and_store(engine,snapshot_id,evidence=None,*,upstream_release=None,notify=False):
+    if not notify:
+        report=assess_snapshot(engine,snapshot_id,evidence,upstream_release=upstream_release)
+        with engine.begin() as conn:
+            aid=persist_assessment(conn,report)
+        return dict(report,assessment_id=aid)
+    # Explicit opt-in only for the current inventory of a registered host.
+    # Historical reevaluations must not create misleading live alerts.
+    from .managed_hosts import scheduler_lock, host_lock_id
+    from .notification_events import record_events
+    with engine.connect() as conn:
+        host=conn.execute(text("SELECT host_key FROM linux_inventory_snapshots WHERE id=:id"),
+                          {"id":snapshot_id}).scalar_one()
+    with scheduler_lock(engine,host_lock_id(host)) as conn:
+        def require_current():
+            current=conn.execute(text("""
+                SELECT (SELECT id FROM linux_inventory_snapshots WHERE host_key=:host
+                        ORDER BY collected_at DESC,id DESC LIMIT 1)
+                FROM managed_hosts WHERE host_key=:host
+            """),{"host":host}).scalar_one_or_none()
+            if current!=snapshot_id:
+                raise ValueError("Notifications require the latest inventory of a registered host")
+        with conn.begin():
+            require_current()
+        report=assess_snapshot(engine,snapshot_id,evidence,upstream_release=upstream_release)
+        with conn.begin():
+            require_current()
+            aid=persist_assessment(conn,report)
+            count=record_events(conn,aid,host,report)
+    return dict(report,assessment_id=aid,notification_events=count)
 
 def page(limit,offset):
     if type(limit) is not int or type(offset) is not int or not 1<=limit<=500 or offset<0:
