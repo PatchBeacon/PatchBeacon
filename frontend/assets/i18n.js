@@ -965,3 +965,17 @@ export const strings = {
     "Unbekannt oder lokal"
   ]
 };
+Object.assign(strings, {
+  "max_artifacts": [
+    "Maximum verified artifacts per scan",
+    "Maximale verifizierte Paketdateien pro Scan"
+  ],
+  "builtin_docker": [
+    "Built-in Docker trust",
+    "Integriertes Docker-Vertrauen"
+  ],
+  "builtin_distribution": [
+    "Built-in distribution trust",
+    "Integriertes Distributionsvertrauen"
+  ]
+});
