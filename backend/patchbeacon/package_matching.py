@@ -29,6 +29,8 @@ class Rule:
     # any conditions in the original vendor data.
     scope_verified: bool = False
     source: str = ""
+    observed_affected_version: str | None = None
+    variant: str | None = None
 
 @dataclass(frozen=True)
 class Finding:
@@ -45,6 +47,8 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
     unknown = FixAvailability.UNKNOWN
     if distro.id != rule.distribution or distro.release != rule.release:
         return Finding(Status.UNKNOWN, unknown, "distribution_scope_mismatch")
+    if rule.variant and rule.variant != distro.variant:
+        return Finding(Status.UNKNOWN, unknown, "distribution_variant_mismatch")
     if rule.architecture and rule.architecture != package.architecture:
         return Finding(Status.UNKNOWN, unknown, "architecture_mismatch")
     if not rule.scope_verified or not origin_verified:
@@ -61,21 +65,26 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
         return Finding(Status.NOT_AFFECTED, unknown, "vendor_not_affected")
     if rule.state not in ("affected", "fixed"):
         return Finding(Status.UNKNOWN, unknown, "vendor_status_unknown")
-    if not rule.fixed_version:
-        # An affected statement without a version range is not sufficient
-        # to classify every historically installed version.
-        return Finding(Status.UNKNOWN, unknown, "no_version_boundary")
     try:
+        if not rule.fixed_version:
+            if rule.state == "affected" and rule.observed_affected_version and compare(installed, rule.observed_affected_version) == 0:
+                return Finding(Status.VULNERABLE, unknown, "vendor_observed_affected_version")
+            return Finding(Status.UNKNOWN, unknown, "no_version_boundary")
         if compare(installed, rule.fixed_version) >= 0:
             return Finding(Status.PATCHED, unknown, "installed_version_meets_vendor_fix")
+        if rule.observed_affected_version and compare(installed, rule.observed_affected_version) < 0:
+            return Finding(Status.UNKNOWN, unknown, "older_than_observed_affected_version")
         availability = unknown
         if repository_checked and candidate_scope_verified:
             if candidate_version is None:
                 availability = FixAvailability.NOT_AVAILABLE
-            elif compare(candidate_version, rule.fixed_version) >= 0:
-                availability = FixAvailability.AVAILABLE
             else:
-                availability = FixAvailability.NOT_AVAILABLE
+                try:
+                    availability = (FixAvailability.AVAILABLE
+                                    if compare(candidate_version, rule.fixed_version) >= 0
+                                    else FixAvailability.NOT_AVAILABLE)
+                except (ValueError, OSError, RuntimeError):
+                    availability = unknown
         return Finding(Status.VULNERABLE, availability, "installed_version_below_vendor_fix")
     except (ValueError, OSError, RuntimeError):
         return Finding(Status.UNKNOWN, unknown, "version_comparison_failed")
