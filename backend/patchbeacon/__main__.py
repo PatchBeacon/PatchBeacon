@@ -2,6 +2,7 @@
 import argparse
 import logging
 import json
+import getpass
 from pathlib import Path
 from .config import load_settings
 from .sync import synchronize
@@ -99,6 +100,10 @@ def main():
     events = commands.add_parser("notification-list", help="List event and delivery history")
     events.add_argument("--host-key")
     events.add_argument("--limit", type=int, default=100)
+    bootstrap = commands.add_parser("api-bootstrap-admin", help="Create the first administrator interactively")
+    bootstrap.add_argument("--username", required=True)
+    reset = commands.add_parser("api-reset-password", help="Reset a local API password interactively")
+    reset.add_argument("--username", required=True)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -121,6 +126,24 @@ def main():
                                   builtin_distribution=official),indent=2))
             return 0
         settings = load_settings(args.config)
+        if args.command in ("api-bootstrap-admin","api-reset-password"):
+            from .api_auth import create_user, update_user
+            import sys
+            if not sys.stdin.isatty():
+                raise ValueError("Interactive terminal required")
+            password=getpass.getpass("Password: ")
+            if password!=getpass.getpass("Repeat password: "):
+                raise ValueError("Passwords differ")
+            engine=make_engine(settings.database_url)
+            try:
+                if args.command=="api-bootstrap-admin":
+                    create_user(engine,args.username,password,"admin",bootstrap=True)
+                else:
+                    update_user(engine,args.username,password=password)
+                print(json.dumps({"username":args.username,"updated":True}))
+            finally:
+                engine.dispose()
+            return 0
         if args.command in ("notification-dispatch","notification-list"):
             engine=make_engine(settings.database_url)
             try:
