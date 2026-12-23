@@ -65,3 +65,7 @@ Migration 0010 introduces a stable host registry, scan lifecycle and append-only
 ## Notification engine
 
 Migration 0011 adds a deduplicated event ledger, channel enrollment and a durable delivery queue. Managed scan completion and event inserts share a transaction; a separate systemd dispatcher sends opt-in TLS SMTP or signed HTTPS webhook notifications with bounded retries. See [notifications](notifications.md).
+
+## API and supervised worker isolation
+
+Migration 0012 adds optional per-host deadlines, durable scan requests, local users, hashed sessions, login limits and administrative audit entries. The scheduler supervises dedicated Linux process groups, with a default 600-second host deadline. FastAPI exposes versioned JSON routes with global admin/operator/viewer roles; Uvicorn binds to loopback behind Apache HTTPS. API requests queue scans instead of executing SSH. See [REST API](rest-api.md).
