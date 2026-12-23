@@ -1,0 +1,308 @@
+"""Versioned JSON API. Bind to loopback behind an HTTPS reverse proxy."""
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+import re
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy import text
+from sqlalchemy.exc import NoResultFound
+from .config import load_settings
+from .database import make_engine
+from . import api_auth as auth
+from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, SchedulerBusy
+from .assessment_history import history, assessment_details, cve_history
+from .notifications import list_events
+from .repository_intelligence import load_report
+
+Role=Literal["admin","operator","viewer"]
+Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
+FILE=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+CVE=re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+
+class StrictModel(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+
+class Login(StrictModel):
+    username:str=Field(min_length=1,max_length=64)
+    password:SecretStr=Field(min_length=1,max_length=256)
+
+class PasswordChange(StrictModel):
+    old_password:SecretStr=Field(min_length=1,max_length=256)
+    new_password:SecretStr=Field(min_length=12,max_length=256)
+
+class UserCreate(StrictModel):
+    username:str=Field(min_length=1,max_length=64)
+    password:SecretStr=Field(min_length=12,max_length=256)
+    role:Role
+
+class UserUpdate(StrictModel):
+    role:Role|None=None
+    enabled:bool|None=None
+    password:SecretStr|None=Field(default=None,min_length=12,max_length=256)
+
+class HostInput(StrictModel):
+    hostname:str=Field(min_length=1,max_length=253)
+    username:str=Field(min_length=1,max_length=64)
+    identity_file:str=Field(min_length=1,max_length=128)
+    known_hosts:str=Field(min_length=1,max_length=128)
+    port:int=Field(default=22,ge=1,le=65535)
+    interval_minutes:int=Field(default=30,ge=5,le=10080)
+    cache_only:bool=False
+    live_policy:str|None=Field(default=None,max_length=128)
+    verify_installed:int|None=Field(default=None,ge=1,le=1000)
+    upstream_release:str|None=Field(default=None,max_length=32)
+    scan_timeout_seconds:int|None=Field(default=None,ge=30,le=3600)
+
+class HostState(StrictModel):
+    enabled:bool
+
+def approved_file(root,name):
+    """Only locally provisioned basenames, never arbitrary file paths."""
+    if not FILE.fullmatch(name):
+        raise ValueError("Invalid local credential alias")
+    root=root.resolve(strict=True)
+    file=root/name
+    if file.is_symlink() or not file.is_file() or file.resolve().parent!=root:
+        raise ValueError("Unknown local credential alias")
+    return str(file)
+
+def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
+               policy_root=Path("/etc/patchbeacon/repository-policies")):
+    owned=engine is None
+    engine=engine if engine is not None else make_engine(load_settings().database_url)
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            if owned:
+                engine.dispose()
+    app=FastAPI(title="PatchBeacon API",version="1.0",docs_url=None,redoc_url=None,
+                openapi_url=None,lifespan=lifespan)
+    router=APIRouter(prefix="/api/v1")
+    bearer=HTTPBearer(auto_error=False)
+
+    @app.middleware("http")
+    async def protect(request:Request,call_next):
+        # The reverse proxy also enforces a body size cap. Reject unbounded
+        # bodies and cross-origin browser mutation requests (no CORS enabled).
+        if request.method in ("POST","PUT","PATCH"):
+            if request.headers.get("sec-fetch-site")=="cross-site":
+                return JSONResponse({"detail":"Cross-site request denied"},403)
+            length=request.headers.get("content-length")
+            if length is None or not length.isascii() or not length.isdecimal():
+                return JSONResponse({"detail":"Content-Length required"},411)
+            if len(length)>8 or int(length)>32768:
+                return JSONResponse({"detail":"Request too large"},413)
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["Referrer-Policy"]="no-referrer"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request,exc):
+        # Pydantic error input can contain passwords; never echo it.
+        return JSONResponse({"detail":"Invalid request"},422)
+
+    @app.exception_handler(auth.AuthError)
+    async def auth_error(request,exc):
+        if isinstance(exc,auth.LoginLimited):
+            return JSONResponse({"detail":"Too many login attempts"},429,headers={"Retry-After":"60"})
+        return JSONResponse({"detail":"Authentication failed"},401,headers={"WWW-Authenticate":"Bearer"})
+
+    @app.exception_handler(SchedulerBusy)
+    @app.exception_handler(auth.Conflict)
+    async def conflict(request,exc):
+        return JSONResponse({"detail":"Resource busy or conflicting change"},409)
+
+    @app.exception_handler(ValueError)
+    async def bad_value(request,exc):
+        return JSONResponse({"detail":"Invalid operation"},400)
+
+    @app.exception_handler(LookupError)
+    @app.exception_handler(NoResultFound)
+    async def not_found(request,exc):
+        return JSONResponse({"detail":"Resource not found"},404)
+
+    def principal(credentials:HTTPAuthorizationCredentials|None=Depends(bearer)):
+        if credentials is None or credentials.scheme.lower()!="bearer":
+            raise HTTPException(401,"Authentication required",headers={"WWW-Authenticate":"Bearer"})
+        return auth.authenticate(engine,credentials.credentials)
+
+    def allow(*roles):
+        def check(p=Depends(principal)):
+            if p["role"] not in roles:
+                raise HTTPException(403,"Forbidden")
+            return p
+        return check
+    admin=allow("admin")
+    operator=allow("admin","operator")
+
+    def record(p,action,target):
+        with engine.begin() as conn:
+            auth.audit(conn,p["username"],action,target)
+
+    def require_host(key):
+        with engine.connect() as conn:
+            if not conn.execute(text("SELECT EXISTS(SELECT 1 FROM managed_hosts WHERE host_key=:h)"),
+                                {"h":key}).scalar_one():
+                raise HTTPException(404,"Unknown managed host")
+
+    def host_config(key,body):
+        values=body.model_dump()
+        for field in ("identity_file","known_hosts"):
+            values[field]=approved_file(ssh_root,values[field])
+        if values["live_policy"]:
+            values["live_policy"]=approved_file(policy_root,values["live_policy"])
+        return HostConfig(host_key=key,**values)
+
+    @router.get("/health")
+    def health():
+        # No configuration/version details on the public health endpoint.
+        return {"status":"ok"}
+
+    @router.post("/auth/login")
+    def login(body:Login):
+        return auth.login(engine,body.username,body.password.get_secret_value())
+
+    @router.get("/auth/me")
+    def me(p=Depends(principal)):
+        return {k:p[k] for k in ("username","role")}
+
+    @router.post("/auth/logout")
+    def logout(p=Depends(principal)):
+        auth.logout(engine,p)
+        return {"revoked":True}
+
+    @router.post("/auth/password")
+    def password(body:PasswordChange,p=Depends(principal)):
+        auth.change_password(engine,p,body.old_password.get_secret_value(),body.new_password.get_secret_value())
+        return {"changed":True,"reauthenticate":True}
+
+    @router.get("/users")
+    def users(p=Depends(admin)):
+        return auth.list_users(engine)
+
+    @router.post("/users",status_code=201)
+    def create_user(body:UserCreate,p=Depends(admin)):
+        auth.create_user(engine,body.username,body.password.get_secret_value(),body.role,actor=p["username"])
+        return {"username":body.username,"role":body.role}
+
+    @router.patch("/users/{username}")
+    def update_user(username:str,body:UserUpdate,p=Depends(admin)):
+        auth.update_user(engine,username,role=body.role,enabled=body.enabled,
+                         password=body.password.get_secret_value() if body.password is not None else None,
+                         actor=p["username"])
+        return {"updated":True}
+
+    @router.get("/audit")
+    def audit(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(admin)):
+        with engine.connect() as conn:
+            return [dict(r) for r in conn.execute(text("""
+                SELECT id,actor,action,target,created_at FROM api_audit
+                ORDER BY id DESC LIMIT :limit OFFSET :offset
+            """),dict(limit=limit,offset=offset)).mappings()]
+
+    @router.get("/hosts")
+    def hosts(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        return list_hosts(engine,limit=limit,offset=offset)
+
+    @router.post("/hosts/{host_key}",status_code=201)
+    def add_host(host_key:str,body:HostInput,p=Depends(admin)):
+        register_host(engine,host_config(host_key,body))
+        record(p,"host.create",host_key)
+        return {"host_key":host_key,"registered":True}
+
+    @router.put("/hosts/{host_key}")
+    def replace_host(host_key:str,body:HostInput,p=Depends(admin)):
+        require_host(host_key)
+        register_host(engine,host_config(host_key,body),replace=True)
+        record(p,"host.update",host_key)
+        return {"host_key":host_key,"updated":True}
+
+    @router.patch("/hosts/{host_key}/state")
+    def host_state(host_key:str,body:HostState,p=Depends(admin)):
+        require_host(host_key)
+        set_enabled(engine,host_key,body.enabled)
+        record(p,"host.enable" if body.enabled else "host.disable",host_key)
+        return {"enabled":body.enabled}
+
+    @router.post("/hosts/{host_key}/scan",status_code=202)
+    def request_scan(host_key:str,p=Depends(operator)):
+        with engine.begin() as conn:
+            row=conn.execute(text("""
+                SELECT enabled FROM managed_hosts WHERE host_key=:h FOR UPDATE
+            """),{"h":host_key}).mappings().one_or_none()
+            if row is None:
+                raise HTTPException(404,"Unknown managed host")
+            if not row["enabled"]:
+                raise HTTPException(409,"Host disabled")
+            conn.execute(text("UPDATE managed_hosts SET scan_requested=true WHERE host_key=:h"),{"h":host_key})
+            auth.audit(conn,p["username"],"host.scan.request",host_key)
+        return {"host_key":host_key,"queued":True}
+
+    @router.get("/hosts/{host_key}/history")
+    def host_history(host_key:str,limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        require_host(host_key)
+        return history(engine,host_key,limit=limit,offset=offset)
+
+    @router.get("/hosts/{host_key}/cves/{cve}")
+    def timeline(host_key:str,cve:str,limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        require_host(host_key)
+        return cve_history(engine,host_key,cve,limit=limit,offset=offset)
+
+    @router.get("/assessments/{assessment_id}")
+    def assessment(assessment_id:int,cve:str|None=None,status:Status|None=None,
+                   limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        return assessment_details(engine,assessment_id,cve=cve,status=status,limit=limit,offset=offset)
+
+    @router.get("/snapshots/{snapshot_id}/packages")
+    def packages(snapshot_id:int,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        with engine.connect() as conn:
+            if not conn.execute(text("SELECT EXISTS(SELECT 1 FROM linux_inventory_snapshots WHERE id=:id)"),
+                                {"id":snapshot_id}).scalar_one():
+                raise HTTPException(404,"Unknown snapshot")
+            return [dict(r) for r in conn.execute(text("""
+                SELECT ordinal,name,version,architecture,source_name,source_version,vendor
+                FROM linux_inventory_packages WHERE snapshot_id=:id ORDER BY ordinal
+                LIMIT :limit OFFSET :offset
+            """),dict(id=snapshot_id,limit=limit,offset=offset)).mappings()]
+
+    @router.get("/snapshots/{snapshot_id}/repositories")
+    def repositories(snapshot_id:int,p=Depends(principal)):
+        with engine.connect() as conn:
+            report=load_report(conn,snapshot_id)
+        if report is None:
+            raise HTTPException(404,"No repository observation")
+        return report
+
+    @router.get("/cves/{cve}/advisories")
+    def advisories(cve:str,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        if not CVE.fullmatch(cve):
+            raise ValueError("Invalid CVE")
+        with engine.connect() as conn:
+            return [dict(r) for r in conn.execute(text("""
+                SELECT DISTINCT p.name AS provider,a.tracking_id,r.id AS revision_id,
+                    r.version,r.release_date
+                FROM revision_vulnerabilities v
+                JOIN advisory_revisions r ON r.id=v.revision_id
+                JOIN advisories a ON a.id=r.advisory_id JOIN providers p ON p.id=a.provider_id
+                WHERE v.cve_id=:cve ORDER BY r.release_date DESC,r.id DESC
+                LIMIT :limit OFFSET :offset
+            """),dict(cve=cve,limit=limit,offset=offset)).mappings()]
+
+    @router.get("/notifications")
+    def notifications(host_key:str|None=None,limit:int=Query(100,ge=1,le=500),p=Depends(principal)):
+        return list_events(engine,host_key=host_key,limit=limit)
+
+    @router.get("/openapi.json")
+    def schema(p=Depends(principal)):
+        return app.openapi()
+
+    app.include_router(router)
+    return app
