@@ -45,7 +45,7 @@ def main():
                     SELECT r.id FROM advisory_revisions r JOIN advisories a ON r.advisory_id=a.id
                     WHERE a.tracking_id='backfill-test'
                 """)).scalar_one()
-                for table, expected in (("revision_products", 3), ("revision_product_statuses", 2),
+                for table, expected in (("revision_products", 3), ("revision_product_identifiers", 2), ("revision_product_statuses", 2),
                                         ("revision_cvss_scores", 1), ("revision_remediations", 2),
                                         ("revision_remediation_products", 2)):
                     count = conn.execute(text(f"SELECT count(*) FROM {table} WHERE revision_id=:rid"),
