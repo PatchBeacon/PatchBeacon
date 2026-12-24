@@ -1,12 +1,20 @@
-# Automated Ubuntu Server 26.04 installer
+# Automated Ubuntu Server 24.04 and 26.04 installers
 
 [Deutsch](../de/ubuntu-installer.md)
 
-The installer is intended for a fresh, trusted Ubuntu Server 26.04 LTS system with systemd. It checks installed APT packages and installs only missing packages. PostgreSQL 18 is obtained from the Ubuntu repositories; the service uses a local Unix socket with peer authentication. Python dependencies are installed into a private virtual environment. No system-wide pip install, third-party APT repository, container or Node build is required.
+The installer is intended for a fresh, trusted Ubuntu Server 24.04 or 26.04 LTS system with systemd. It checks installed APT packages and installs only missing packages. Ubuntu 26.04 obtains PostgreSQL 18 from Ubuntu repositories. Ubuntu 24.04 (Noble) ships PostgreSQL 16; the installer first checks for existing PostgreSQL 18 packages or available candidates. Only if unavailable does it add the official PostgreSQL APT repository (noble-pgdg) on amd64, arm64 or ppc64el, verify its published primary signing fingerprint, scope the key using Signed-By, and prefer Ubuntu packages for unrelated dependencies via APT pinning. Existing source configuration is not overwritten. PostgreSQL 16 clusters are not migrated or removed. The service uses a local Unix socket with peer authentication. Python dependencies are installed into a private virtual environment. No system-wide pip install, container or Node build is required. The additional official PGDG repository is needed only on 24.04 when no existing source provides PostgreSQL 18.
 
 ## Installation
 
-Download and review the script before running it as root:
+Download the installer matching the installed Ubuntu version and review it before running as root. For 24.04:
+
+```bash
+curl -fL https://raw.githubusercontent.com/PatchBeacon/PatchBeacon/main/deploy/install-ubuntu-24.04.sh -o install-ubuntu-24.04.sh
+less install-ubuntu-24.04.sh
+sudo bash install-ubuntu-24.04.sh
+```
+
+For 26.04:
 
 ```bash
 curl -fL https://raw.githubusercontent.com/PatchBeacon/PatchBeacon/main/deploy/install-ubuntu-26.04.sh -o install-ubuntu-26.04.sh
@@ -70,4 +78,4 @@ The installer does not invent remote SSH credentials, repository trust keys, mai
 
 ## Limits
 
-This is a development-preview installer, not an automatic release upgrader or uninstaller. It refuses to adopt unrelated existing installation paths, PostgreSQL names or multiple PostgreSQL 18 clusters. It preserves application configuration but requires the local database setup it created; custom external database deployments use the [manual installation](installation.md). No automatic rollback of migrated data is provided. If setup fails, inspect the reported error before retrying. Backups accumulate; review retention and disk space. Package dependencies and network access to Ubuntu, GitHub and Python package indexes are required. The installer CI runs on an actual Ubuntu 26.04 runner with native systemd, PostgreSQL and Apache.
+This is a development-preview installer, not an automatic release upgrader or uninstaller. It refuses to adopt unrelated existing installation paths, PostgreSQL names or multiple PostgreSQL 18 clusters. It preserves application configuration but requires the local database setup it created; custom external database deployments use the [manual installation](installation.md). No automatic rollback of migrated data is provided. If setup fails, inspect the reported error before retrying. Backups accumulate; review retention and disk space. Package dependencies and network access to Ubuntu, GitHub and Python package indexes are required. Installer CI covers Ubuntu 24.04 and 26.04 runners with native systemd, PostgreSQL and Apache. Use the script matching your OS version throughout the examples. The 24.04 installer leaves existing PostgreSQL clusters and manually configured APT sources in place; shared PostgreSQL libraries and cluster-management packages may need to be updated to compatible versions. For more information see the [official PostgreSQL APT instructions](https://www.postgresql.org/download/linux/ubuntu/).
