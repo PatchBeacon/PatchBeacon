@@ -23,6 +23,10 @@ class LoginLimited(AuthError):
 class Conflict(ValueError):
     pass
 
+class PasswordPolicyError(ValueError):
+    """Fixed, non-sensitive password validation error code."""
+    pass
+
 def username(value):
     if not isinstance(value,str) or not USERNAME.fullmatch(value):
         raise ValueError("Invalid username")
@@ -30,7 +34,7 @@ def username(value):
 
 def password_hash(value):
     if not isinstance(value,str) or not 12<=len(value)<=256 or len(value.encode())>1024:
-        raise ValueError("Password must contain 12–256 characters")
+        raise PasswordPolicyError("password_length")
     return HASHER.hash(value)
 
 def valid_password(stored,value):
@@ -184,8 +188,10 @@ def logout(engine,principal):
         audit(conn,principal["username"],"session.logout",principal["username"])
 
 def change_password(engine,principal,old,new):
-    if old==new or new=="Administrator":
-        raise ValueError("Choose a different non-default password")
+    if new=="Administrator":
+        raise PasswordPolicyError("password_default")
+    if old==new:
+        raise PasswordPolicyError("password_unchanged")
     hashed=password_hash(new)
     with engine.begin() as conn:
         lock(conn,USER_LOCK)
