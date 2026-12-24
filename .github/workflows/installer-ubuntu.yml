@@ -147,7 +147,8 @@ jobs:
           status=$(sudo ip netns exec pb-client curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 10 http://192.168.253.1:8080/api/v1/health)
           test "$status" = 403
           sudo systemctl is-active patchbeacon-api.service patchbeacon-web.service
-          sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
+          sudo systemctl cat patchbeacon-osv-sync.service | grep -F 'python -m patchbeacon sync-osv'
+          sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-osv-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
       - name: Verify explicit manual TLS setup
         run: |
           sudo install -d -m 0700 /etc/patchbeacon/tls

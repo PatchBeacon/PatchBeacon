@@ -298,8 +298,8 @@ fi
 chmod 0755 "$APP"
 if [[ ! -x $APP/.venv/bin/python ]]; then python3 -m venv "$APP/.venv"; fi
 [[ ! -e $CONF/database.env ]] || die "Custom database.env detected; use manual installation."
-for unit in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer \
-            patchbeacon-web.service patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
+for unit in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-osv-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer \
+            patchbeacon-web.service patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-osv-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
     if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
 done
 "$APP/.venv/bin/python" -m pip --disable-pip-version-check install "$APP/backend"
@@ -360,7 +360,7 @@ if any(not any(ipaddress.IPv4Network(c).subnet_of(lan) for lan in lans) for c in
 PY
 fi
 log "Installing systemd services"
-for unit in patchbeacon-sync.service patchbeacon-sync.timer patchbeacon-linux-sync.service patchbeacon-linux-sync.timer \
+for unit in patchbeacon-sync.service patchbeacon-sync.timer patchbeacon-linux-sync.service patchbeacon-osv-sync.service patchbeacon-linux-sync.timer patchbeacon-osv-sync.timer \
             patchbeacon-host-scan.service patchbeacon-host-scan.timer patchbeacon-notification.service patchbeacon-notification.timer patchbeacon-api.service patchbeacon-web.service; do
     install -m 0644 "$APP/deploy/systemd/$unit" "/etc/systemd/system/$unit"
 done
@@ -520,12 +520,12 @@ if [[ $PRIMARY != 127.0.0.1 ]]; then
 fi
 rm -f "$old"
 log "Enabling scheduled monitoring and notification services"
-for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
+for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-osv-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
     systemctl enable --now "$timer"
 done
 if ((IMPORT)); then
     systemctl start --no-block patchbeacon-sync.service
-    systemctl start --no-block patchbeacon-linux-sync.service
+    systemctl start --no-block patchbeacon-linux-sync.service patchbeacon-osv-sync.service
 fi
 log "Installation complete"
 printf '  URL: %s://%s:%s/\n  Source revision: %s\n  Config: %s/config.toml\n' "$SCHEME" "$SERVER" "$PORT" "$(git -C "$APP" rev-parse HEAD)" "$CONF"
@@ -544,5 +544,5 @@ if [[ $SCHEME == https ]]; then
 else
     printf '  HTTP only: credentials and session tokens are unencrypted. Configure TLS manually for production.\n'
 fi
-printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-api -u patchbeacon-web\n'
+printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-osv-sync -u patchbeacon-api -u patchbeacon-web\n'
 printf '  Register SSH targets and configure repository keys/notification channels separately.\n'

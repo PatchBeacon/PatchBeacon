@@ -1,10 +1,10 @@
 [Unit]
-Description=Refresh PatchBeacon OSV vendor archives every six hours
+Description=Run PatchBeacon OSV distribution feed sync every 30 minutes
 
 [Timer]
-OnCalendar=*-*-* 01,07,13,19:15:00
+OnCalendar=*-*-* *:15,45:00
 Persistent=true
-RandomizedDelaySec=300
+RandomizedDelaySec=60
 Unit=patchbeacon-osv-sync.service
 
 [Install]

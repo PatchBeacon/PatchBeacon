@@ -65,7 +65,7 @@ function reasonSummary(reasons){
     return el("div",{class:"partial-reason"},el("strong",{},description+(r.count!=null?" ("+number(r.count)+")":"")),
       context||details?el("div",{class:"muted"},[context,details].filter(Boolean).join(" · ")):null,
       r.issues?.length?el("ul",{},r.issues.map(x=>el("li",{},t(x)))):null,
-      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},dash(x.id)+" — "+t(x.status)))):null,
+      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},[...(x.origins||[]),x.suite,x.component].filter(Boolean).join(" ")||dash(x.id)," — "+t(x.status),el("div",{class:"muted"},dash(x.id))))):null,
       r.breakdown?.length?el("ul",{},r.breakdown.map(x=>el("li",{},t("finding_reason_"+x.reason)+": "+number(x.count)))):null);
   }));
 }

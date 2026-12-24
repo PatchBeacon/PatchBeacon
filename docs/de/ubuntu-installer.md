@@ -69,7 +69,7 @@ Die Firewall wird nicht automatisch geändert. Bei aktivem UFW kann der Administ
 systemctl list-timers 'patchbeacon-*'
 systemctl status patchbeacon-api.service patchbeacon-web.service
 sudo tail -n 50 /var/log/patchbeacon-web/error.log
-journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -f
+journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-osv-sync -f
 ```
 
 Der Installer erfindet keine SSH-Zugangsdaten zu Zielhosts, Repository-Schlüssel, Mail-Empfänger oder Webhook-Geheimnisse. Diese separat gemäß [Host-Verwaltung](managed-hosts.md), [Repository-Vertrauen](repository-trust.md) und [Benachrichtigungen](notifications.md) einrichten. Auf überwachten Zielhosts werden keine Pakete installiert.
@@ -81,3 +81,5 @@ Dies ist ein Installer für die Entwicklungsvorschau, kein automatisches Release
 ## Bereits vorhandenes Dienstkonto
 
 Falls vor einer Neuinstallation bereits ein ausschließlich für PatchBeacon vorgesehenes, unbenutztes lokales Dienstkonto oder eine gleichnamige Gruppe existiert, kann dieses mit `--reuse-service-account` ausdrücklich übernommen werden. Beispiel: `sudo bash install-ubuntu-26.04.sh --reuse-service-account` (für 24.04 das entsprechende Skript verwenden). Das Konto muss ein gesperrtes Systemkonto ohne Login-Shell, laufende Prozesse oder zusätzliche Gruppen sein; die Gruppe darf nicht mit anderen Konten geteilt werden. Der Installer ändert keine bestehenden Kontodaten. Vorhandene nicht verwaltete Anwendungsverzeichnisse und Datenbankobjekte werden weiterhin nicht übernommen.
+
+Der separate Timer `patchbeacon-osv-sync.timer` importiert alle konfigurierten OSV-Distributionsarchive (Ubuntu, RHEL, Rocky, AlmaLinux, openSUSE, SLES) alle 30 Minuten, unabhängig vom Debian-/Arch-Import. Er wird beim Installer-Lauf aktiviert und außer bei `--no-initial-import` sofort gestartet. Der Erstimport kann länger dauern; ein erfolgreich gestarteter Timer garantiert noch keine vollständige Abdeckung. Fedora-Updateinfo wird weiterhin separat mit `sync-fedora` importiert.

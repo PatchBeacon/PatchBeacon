@@ -1,5 +1,5 @@
 [Unit]
-Description=PatchBeacon OSV vendor archive synchronization
+Description=PatchBeacon OSV distribution security feed synchronization
 Wants=network-online.target
 After=network-online.target
 

@@ -69,7 +69,7 @@ The firewall is not modified automatically. If UFW is active, an administrator c
 systemctl list-timers 'patchbeacon-*'
 systemctl status patchbeacon-api.service patchbeacon-web.service
 sudo tail -n 50 /var/log/patchbeacon-web/error.log
-journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -f
+journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-osv-sync -f
 ```
 
 The installer does not invent remote SSH credentials, repository trust keys, mail recipients or webhook secrets. Configure those separately following [managed hosts](managed-hosts.md), [repository trust](repository-trust.md) and [notifications](notifications.md). No packages are installed on monitored target hosts.
@@ -81,3 +81,5 @@ This is a development-preview installer, not an automatic release upgrader or un
 ## Existing service account
 
 For a fresh deployment with an existing unused local identity dedicated to PatchBeacon, explicitly pass `--reuse-service-account` (for example `sudo bash install-ubuntu-26.04.sh --reuse-service-account`; use the script matching your OS). The account must be a locked system user without a login shell, running processes or supplementary groups, and the group must not be shared. Existing account settings are unchanged. Unmanaged application directories and database objects are still not adopted.
+
+The separate `patchbeacon-osv-sync.timer` imports the configured OSV distribution archives (Ubuntu, RHEL, Rocky, AlmaLinux, openSUSE, SLES) every 30 minutes, independently of Debian/Arch. The installer enables it and requests an initial run unless `--no-initial-import` is used. Initial imports can be lengthy; timer activation does not guarantee complete coverage. Fedora updateinfo still requires separate `sync-fedora` imports.
