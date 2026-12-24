@@ -1,0 +1,451 @@
+#!/usr/bin/env bash
+# Native Ubuntu 24.04 LTS installer. Review before running as root.
+set -Eeuo pipefail
+umask 027
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset PATCHBEACON_DATABASE_URL PATCHBEACON_CONFIG PYTHONPATH PYTHONHOME VIRTUAL_ENV PIP_TARGET PIP_PREFIX
+APP=/opt/patchbeacon
+CONF=/etc/patchbeacon
+WEB=/var/www/patchbeacon
+REPO=https://github.com/PatchBeacon/PatchBeacon.git
+SITE=$CONF/apache.conf
+MARKER=$CONF/.ubuntu-installer
+PORT=8443
+SERVER=localhost
+CIDRS=()
+CERT=""
+KEY=""
+IMPORT=1
+REVISION=""
+log(){ printf '\n[PatchBeacon] %s\n' "$*"; }
+die(){ printf '\n[PatchBeacon] ERROR: %s\n' "$*" >&2; exit 1; }
+trap 'printf "\n[PatchBeacon] Failed at line %s. Inspect the error above. No database is automatically deleted.\n" "$LINENO" >&2' ERR
+usage(){
+    cat <<'HELP'
+Usage: sudo bash install-ubuntu-24.04.sh [options]
+  --server-name NAME      TLS name / Apache ServerName (default localhost)
+  --port PORT             Dedicated HTTPS port (default 8443)
+  --allow-cidr IPv4/CIDR  Management subnet, repeatable; after password change only
+  --tls-cert FILE         Existing trusted PEM certificate/full chain
+  --tls-key FILE          Matching private key (both options required together)
+  --revision SHA          Install a specific reviewed Git commit (fresh install only)
+  --no-initial-import     Enable timers without explicitly starting feed imports
+  --help                  Show help
+
+Default: local-only HTTPS; use an SSH tunnel to reach the initial login.
+Re-running repairs the installer-managed deployment without resetting accounts,
+changing the checkout revision or replacing application configuration.
+Pass the same options on each run. Not an automatic release upgrader.
+HELP
+}
+while (($#)); do
+    case "$1" in
+      --server-name|--port|--allow-cidr|--tls-cert|--tls-key|--revision)
+        (($#>=2)) || die "Missing argument for $1"
+        case "$1" in
+          --server-name) SERVER=$2;;
+          --port) PORT=$2;;
+          --allow-cidr) CIDRS+=("$2");;
+          --tls-cert) CERT=$2;;
+          --tls-key) KEY=$2;;
+          --revision) REVISION=$2;;
+        esac
+        shift 2;;
+      --no-initial-import) IMPORT=0; shift;;
+      --help|-h) usage; exit 0;;
+      *) die "Unknown option: $1";;
+    esac
+done
+[[ $EUID == 0 ]] || die "Run using sudo or as root."
+. /etc/os-release
+[[ $ID == ubuntu && $VERSION_ID == 24.04 && ${VERSION_CODENAME:-} == noble ]] || die "Ubuntu 24.04 LTS is required."
+[[ $(ps -p 1 -o comm=) == systemd ]] || die "A booted systemd host is required."
+[[ $PORT =~ ^[0-9]{1,5}$ ]] || die "Invalid HTTPS port."
+PORT=$((10#$PORT))
+((PORT>=1 && PORT<=65535 && PORT!=8765)) || die "Invalid or reserved HTTPS port."
+[[ $SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || die "Use a DNS name or IPv4 address."
+[[ -z $CERT && -z $KEY || -n $CERT && -n $KEY ]] || die "Supply both TLS files."
+[[ -z $REVISION || $REVISION =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "Invalid commit SHA."
+exec 9>/run/lock/patchbeacon-install.lock
+flock -n 9 || die "Another installer is running."
+if [[ ! -f $MARKER ]]; then
+    for p in "$APP" "$CONF" "$WEB" "$SITE"; do
+        [[ ! -e $p && ! -L $p ]] || die "Existing unmanaged path $p. Use the manual installation guide."
+    done
+else
+    [[ ! -L $MARKER && $(stat -c '%u' "$MARKER") == 0 ]] || die "Untrusted installer marker."
+fi
+# Ubuntu 24.04 ships PostgreSQL 16. Use PGDG for 18 only if needed.
+# Preserve existing APT source configuration, and pin the official key
+# fingerprint before allowing the new repository to sign packages.
+installed(){ [[ $(dpkg-query -W -f='{db:Status-Status}' "$1" 2>/dev/null || true) == installed ]]; }
+candidate(){ apt-cache policy "$1" | awk '/Candidate:/ {print $2}'; }
+pgdg_setup(){
+    if installed postgresql-18 && installed postgresql-client-18; then
+        log "PostgreSQL 18 packages already installed; no repository changes."
+        return
+    fi
+    log "Checking PostgreSQL 18 package availability"
+    apt-get update
+    local server client
+    server=$(candidate postgresql-18); client=$(candidate postgresql-client-18)
+    if [[ -n $server && $server != "(none)" && -n $client && $client != "(none)" ]]; then
+        log "PostgreSQL 18 is available from existing APT sources."
+        return
+    fi
+    local arch key source pin tmp actual
+    arch=$(dpkg --print-architecture)
+    case "$arch" in amd64|arm64|ppc64el) ;; *) die "Unsupported PGDG architecture: $arch";; esac
+    key=/etc/apt/keyrings/patchbeacon-pgdg.asc
+    source=/etc/apt/sources.list.d/patchbeacon-pgdg.sources
+    pin=/etc/apt/preferences.d/patchbeacon-pgdg
+    # Never overwrite an existing administrator-managed PGDG source.
+    local existing
+    existing=$(grep -Eih '^[[:space:]]*(deb(-src)?[[:space:]]|URIs:).*apt\.postgresql\.org' \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true)
+    if [[ -n $existing ]]; then
+        die "Existing PGDG source does not provide PostgreSQL 18; review it manually."
+    fi
+    for p in "$key" "$source" "$pin"; do
+        [[ ! -e $p && ! -L $p ]] || die "Existing PGDG setup file $p; inspect manually."
+    done
+    local missing_tools=()
+    for p in ca-certificates curl gnupg; do
+        if ! installed "$p"; then missing_tools+=("$p"); fi
+    done
+    if (("${#missing_tools[@]}")); then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing_tools[@]}"
+    fi
+    log "Adding official PostgreSQL APT repository (noble-pgdg)"
+    tmp=$(mktemp -d)
+    chmod 0700 "$tmp"
+    if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location \
+        --max-time 60 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$tmp/key.asc"; then
+        rm -rf "$tmp"; die "Unable to download official PostgreSQL key."
+    fi
+    # Accept exactly one primary key; reject additional primary keys.
+    actual=$(gpg --batch --homedir "$tmp" --with-colons --show-keys "$tmp/key.asc" |
+        awk -F: '$1=="pub"{n=1; next} $1=="fpr" && n{print $10; n=0}')
+    if [[ $actual != B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]; then
+        rm -rf "$tmp"; die "PostgreSQL signing key fingerprint mismatch."
+    fi
+    install -d -m 0755 /etc/apt/keyrings
+    install -m 0644 "$tmp/key.asc" "$key"
+    cat >"$source" <<EOF
+Types: deb
+URIs: https://apt.postgresql.org/pub/repos/apt
+Suites: noble-pgdg
+Components: main
+Architectures: $arch
+Signed-By: $key
+EOF
+    # Prefer Ubuntu versions for unrelated packages. Explicit PG18 packages
+    # and versioned dependencies unavailable in Ubuntu remain installable.
+    cat >"$pin" <<'EOF'
+Package: postgresql-18 postgresql-client-18
+Pin: release n=noble-pgdg
+Pin-Priority: 500
+
+Package: *
+Pin: release n=noble-pgdg
+Pin-Priority: 100
+EOF
+    chmod 0644 "$source" "$pin"
+    rm -rf "$tmp"
+    apt-get update
+    server=$(candidate postgresql-18); client=$(candidate postgresql-client-18)
+    [[ -n $server && $server != "(none)" && -n $client && $client != "(none)" ]] ||
+        die "PostgreSQL 18 unavailable after PGDG setup."
+}
+pgdg_setup
+
+log "Checking required Ubuntu packages (installed packages are kept)"
+packages=(ca-certificates git python3 python3-venv python3-dev build-essential
+          postgresql-18 postgresql-client-18 postgresql-common apache2 curl
+          openssl gnupg openssh-client rpm libpq-dev libffi-dev pkg-config iproute2)
+missing=()
+for pkg in "${packages[@]}"; do
+    if installed "$pkg"; then
+        printf '  [OK]      %s\n' "$pkg"
+    else
+        printf '  [INSTALL] %s\n' "$pkg"
+        missing+=("$pkg")
+    fi
+done
+if (("${#missing[@]}")); then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+fi
+python3 -c 'import sys; assert sys.version_info >= (3,11)'
+for cmd in git python3 psql pg_lsclusters apache2ctl gpg ssh rpm rpmkeys curl openssl; do
+    command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
+done
+python3 - "$SERVER" "${CIDRS[@]}" <<'PY'
+import ipaddress, re, sys
+if not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",p) for p in sys.argv[1].split(".")):
+    raise SystemExit("Invalid server name")
+for cidr in sys.argv[2:]:
+    network=ipaddress.IPv4Network(cidr,strict=True)
+    if network.prefixlen==0:
+        raise SystemExit("Unrestricted management network is not allowed")
+PY
+if [[ -n $CERT ]]; then
+    [[ -f $CERT && -f $KEY && $CERT =~ ^/[A-Za-z0-9_./-]+$ && $KEY =~ ^/[A-Za-z0-9_./-]+$ ]] || die "Use existing absolute TLS paths."
+fi
+log "Preparing local PostgreSQL 18 (peer authentication; no DB password)"
+mapfile -t clusters < <(pg_lsclusters --no-header | awk '$1=="18"{print $2}')
+if (("${#clusters[@]}"==0)); then pg_createcluster 18 main --start; clusters=(main); fi
+(("${#clusters[@]}"==1)) || die "Multiple PostgreSQL 18 clusters; configure manually."
+CLUSTER=${clusters[0]}
+[[ $CLUSTER =~ ^[A-Za-z0-9_]+$ ]] || die "Unsupported cluster name."
+systemctl enable --now postgresql.service
+systemctl start "postgresql@18-$CLUSTER.service"
+DBPORT=$(pg_lsclusters --no-header | awk -v c="$CLUSTER" '$1=="18"&&$2==c{print $3}')
+[[ $DBPORT =~ ^[0-9]+$ ]] || die "Cannot determine PostgreSQL port."
+sql(){ runuser -u postgres -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/postgresql -p "$DBPORT" -d postgres -v ON_ERROR_STOP=1 "$@"; }
+[[ $(sql -Atc 'SHOW server_version_num') =~ ^18[0-9]{4}$ ]] || die "PostgreSQL 18 required."
+if [[ ! -f $MARKER ]]; then
+    [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='patchbeacon'") == 0 ]] || die "Existing unmanaged database role."
+    [[ $(sql -Atc "SELECT count(*) FROM pg_database WHERE datname='patchbeacon'") == 0 ]] || die "Existing unmanaged database."
+    ! getent passwd patchbeacon >/dev/null || die "Existing unmanaged service user."
+    ! getent group patchbeacon >/dev/null || die "Existing unmanaged service group."
+    install -d -m 0750 -o root -g root "$CONF"
+    printf 'Ubuntu 24.04 native installer\n' >"$MARKER"
+    chmod 0600 "$MARKER"
+fi
+if ! getent group patchbeacon >/dev/null; then groupadd --system patchbeacon; fi
+if ! getent passwd patchbeacon >/dev/null; then
+    useradd --system --gid patchbeacon --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin patchbeacon
+fi
+[[ $(id -u patchbeacon) != 0 && $(id -gn patchbeacon) == patchbeacon ]] || die "Invalid service account."
+[[ $(getent passwd patchbeacon | cut -d: -f7) == /usr/sbin/nologin ]] || die "Unexpected service shell."
+install -d -m 0750 -o root -g patchbeacon "$CONF" "$CONF/ssh" "$CONF/repository-policies" "$CONF/trusted-keys" "$CONF/secrets"
+if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='patchbeacon'") == 0 ]]; then
+    sql -c 'CREATE ROLE patchbeacon LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+fi
+[[ $(sql -Atc "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname='patchbeacon'") == t ]] || die "Unsafe existing database role."
+if [[ $(sql -Atc "SELECT count(*) FROM pg_database WHERE datname='patchbeacon'") == 0 ]]; then
+    sql -c 'CREATE DATABASE patchbeacon OWNER patchbeacon'
+fi
+[[ $(sql -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='patchbeacon'") == patchbeacon ]] || die "Unexpected database owner."
+runuser -u patchbeacon -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/postgresql -p "$DBPORT" -d patchbeacon -Atc 'SELECT current_user' | grep -qx patchbeacon ||
+    die "Local peer connection failed. Review PostgreSQL authentication manually."
+
+log "Installing application source and Python virtual environment"
+if [[ ! -d $APP/.git ]]; then
+    [[ ! -e $APP ]] || die "Incomplete checkout; inspect $APP manually."
+    head=$REVISION
+    if [[ -z $head ]]; then head=$(git ls-remote --exit-code "$REPO" refs/heads/main | awk '{print $1}'); fi
+    case "${#head}" in 40) fmt=sha1;; 64) fmt=sha256;; *) die "Unsupported Git object format.";; esac
+    stage=$(mktemp -d /opt/.patchbeacon-install.XXXXXXXX)
+    git -C "$stage" init --object-format="$fmt"
+    git -C "$stage" remote add origin "$REPO"
+    git -C "$stage" fetch --depth=1 origin "$head"
+    git -C "$stage" checkout --detach FETCH_HEAD
+    [[ $(git -C "$stage" rev-parse HEAD) == "$head" ]] || die "Checkout verification failed."
+    mv -T "$stage" "$APP"
+fi
+[[ -z $REVISION || $(git -C "$APP" rev-parse HEAD) == "$REVISION" ]] || die "Existing installation has another revision; use manual upgrade guide."
+[[ $(git -C "$APP" remote get-url origin) == "$REPO" ]] || die "Unexpected Git origin."
+[[ $(stat -c '%u' "$APP") == 0 && ! -L $APP ]] || die "Untrusted application directory."
+[[ -z $(git -C "$APP" status --porcelain --untracked-files=no) ]] || die "Tracked application files have local changes."
+[[ -f $APP/backend/migrations/versions/0013_password_change.py ]] || die "Checkout predates installer."
+chmod 0755 "$APP"
+if [[ ! -x $APP/.venv/bin/python ]]; then python3 -m venv "$APP/.venv"; fi
+[[ ! -e $CONF/database.env ]] || die "Custom database.env detected; use manual installation."
+for unit in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer \
+            patchbeacon-web.service patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
+    if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
+done
+"$APP/.venv/bin/python" -m pip --disable-pip-version-check install "$APP/backend"
+"$APP/.venv/bin/python" -m pip check
+if [[ ! -f $CONF/config.toml ]]; then
+    sed "s|postgresql+psycopg://patchbeacon@localhost:5432/patchbeacon|postgresql+psycopg://patchbeacon@/patchbeacon?host=/var/run/postgresql\\&port=$DBPORT|" \
+      "$APP/config/patchbeacon.example.toml" >"$CONF/config.toml"
+fi
+chown root:patchbeacon "$CONF/config.toml"
+chmod 0640 "$CONF/config.toml"
+chmod -R a+rX,go-w "$APP/backend" "$APP/.venv"
+runuser -u patchbeacon -- env PATCHBEACON_CONFIG="$CONF/config.toml" \
+    "$APP/.venv/bin/python" - "$DBPORT" <<'PY'
+import sys
+from sqlalchemy.engine import make_url
+from patchbeacon.config import load_settings
+u=make_url(load_settings().database_url)
+if (u.drivername!="postgresql+psycopg" or u.username!="patchbeacon" or u.database!="patchbeacon"
+    or u.host or u.password or u.query.get("host")!="/var/run/postgresql" or u.query.get("port")!=sys.argv[1]):
+    raise SystemExit("Configuration does not target the installer-managed local database")
+PY
+log "Backing up the database before applying migrations"
+install -d -m 0700 /var/backups/patchbeacon
+backup=$(mktemp /var/backups/patchbeacon/pre-migration-XXXXXXXX.dump)
+chmod 0600 "$backup"
+if ! runuser -u postgres -- /usr/lib/postgresql/18/bin/pg_dump -w -h /var/run/postgresql -p "$DBPORT" -Fc patchbeacon >"$backup"; then
+    rm -f "$backup"; die "Backup failed; migrations not started."
+fi
+log "Database backup: $backup"
+(cd "$APP/backend"; runuser -u patchbeacon -- env PATCHBEACON_CONFIG="$CONF/config.toml" "$APP/.venv/bin/alembic" upgrade head)
+log "Initializing first web administrator (existing accounts are preserved)"
+pending=$(runuser -u patchbeacon -- env PATCHBEACON_CONFIG="$CONF/config.toml" "$APP/.venv/bin/python" - <<'PY'
+from sqlalchemy import text
+from patchbeacon.config import load_settings
+from patchbeacon.database import make_engine
+from patchbeacon.api_auth import create_user
+engine=make_engine(load_settings().database_url)
+try:
+    with engine.connect() as conn:
+        has_users=conn.execute(text("SELECT EXISTS(SELECT 1 FROM api_users)")).scalar_one()
+    if not has_users:
+        create_user(engine,"Admin","Administrator","admin",bootstrap=True,must_change_password=True)
+    with engine.connect() as conn:
+        pending=conn.execute(text("SELECT EXISTS(SELECT 1 FROM api_users WHERE enabled AND must_change_password)")).scalar_one()
+    print("yes" if pending else "no")
+finally:
+    engine.dispose()
+PY
+)
+if (("${#CIDRS[@]}")) && [[ $pending == yes ]]; then
+    log "Initial password has not been changed; remote exposure refused. Continuing locally."
+    CIDRS=()
+fi
+log "Installing systemd services"
+for unit in patchbeacon-sync.service patchbeacon-sync.timer patchbeacon-linux-sync.service patchbeacon-linux-sync.timer \
+            patchbeacon-host-scan.service patchbeacon-host-scan.timer patchbeacon-notification.service patchbeacon-notification.timer patchbeacon-api.service patchbeacon-web.service; do
+    install -m 0644 "$APP/deploy/systemd/$unit" "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+systemctl enable --now patchbeacon-api.service
+for i in {1..30}; do
+    if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:8765/api/v1/health >/dev/null; then break; fi
+    sleep 1
+done
+curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8765/api/v1/health >/dev/null || die "API startup failed. Check journalctl -u patchbeacon-api."
+
+log "Publishing frontend and dedicated Apache HTTPS site"
+install -d -m 0755 -o root -g root "$WEB" "$WEB/assets"
+install -m 0644 "$APP/frontend/index.html" "$WEB/index.html"
+for f in "$APP"/frontend/assets/*; do
+    [[ -f $f && ! -L $f ]] || die "Unexpected frontend asset."
+    install -m 0644 "$f" "$WEB/assets/"
+done
+if [[ -z $CERT ]]; then
+    install -d -m 0700 -o root -g root "$CONF/tls"
+    CERT=$CONF/tls/server.crt; KEY=$CONF/tls/server.key
+    if [[ ! -e $CERT && ! -e $KEY ]]; then
+        san=DNS:localhost,IP:127.0.0.1
+        if [[ $SERVER != localhost ]]; then
+            if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then san+=,IP:$SERVER
+            else san+=,DNS:$SERVER; fi
+        fi
+        openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$SERVER" \
+            -addext "subjectAltName=$san" -keyout "$KEY" -out "$CERT"
+        chmod 0600 "$KEY"; chmod 0644 "$CERT"
+    fi
+fi
+[[ -s $CERT && -s $KEY ]] || die "Incomplete TLS pair."
+openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || die "TLS certificate expired."
+if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then
+    openssl x509 -in "$CERT" -noout -checkip "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
+else
+    openssl x509 -in "$CERT" -noout -checkhost "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
+fi
+[[ $(openssl x509 -in "$CERT" -pubkey -noout | sha256sum) == $(openssl pkey -in "$KEY" -pubout | sha256sum) ]] ||
+    die "TLS key does not match certificate."
+# A dedicated Apache instance never includes global ports.conf, sites-enabled
+# or unrelated enabled modules. In particular it never claims ports 80/443
+# merely because SSL is enabled.
+if ss -H -ltn "sport = :$PORT" | grep -q .; then die "HTTPS port in use; choose --port."; fi
+if [[ -f $SITE ]]; then
+    grep -qx '# Managed by PatchBeacon Ubuntu installer' "$SITE" || die "Refusing to overwrite unmanaged Apache configuration."
+fi
+bind=127.0.0.1
+if (("${#CIDRS[@]}")); then bind=0.0.0.0; fi
+tmp=$(mktemp "$CONF/.apache.XXXXXXXX")
+{
+    printf '# Managed by PatchBeacon Ubuntu installer\n'
+    cat <<'APACHE'
+ServerRoot "/etc/apache2"
+DefaultRuntimeDir "/run/patchbeacon-web"
+PidFile "/run/patchbeacon-web/apache.pid"
+ServerName localhost
+User www-data
+Group www-data
+ErrorLog /var/log/patchbeacon-web/error.log
+LogLevel warn
+ServerTokens Prod
+ServerSignature Off
+LoadModule mpm_event_module /usr/lib/apache2/modules/mod_mpm_event.so
+LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
+LoadModule authz_host_module /usr/lib/apache2/modules/mod_authz_host.so
+LoadModule dir_module /usr/lib/apache2/modules/mod_dir.so
+LoadModule mime_module /usr/lib/apache2/modules/mod_mime.so
+LoadModule headers_module /usr/lib/apache2/modules/mod_headers.so
+LoadModule proxy_module /usr/lib/apache2/modules/mod_proxy.so
+LoadModule proxy_http_module /usr/lib/apache2/modules/mod_proxy_http.so
+LoadModule ssl_module /usr/lib/apache2/modules/mod_ssl.so
+TypesConfig /etc/mime.types
+SSLSessionCache none
+SSLProtocol -all +TLSv1.2 +TLSv1.3
+<Directory />
+    AllowOverride None
+    Require all denied
+</Directory>
+APACHE
+    printf 'Listen %s:%s https\n<VirtualHost %s:%s>\n' "$bind" "$PORT" "$bind" "$PORT"
+    printf 'ServerName %s\nSSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$SERVER" "$CERT" "$KEY"
+    cat "$APP/deploy/apache/patchbeacon-web.example.conf"
+    printf '\n<Location "/">\n    <RequireAny>\n        Require local\n'
+    for cidr in "${CIDRS[@]}"; do printf '        Require ip %s\n' "$cidr"; done
+    printf '    </RequireAny>\n</Location>\n</VirtualHost>\n'
+} >"$tmp"
+chown root:root "$tmp"; chmod 0600 "$tmp"
+old=$(mktemp /run/patchbeacon-apache.XXXXXXXX)
+had_site=0
+if [[ -f $SITE ]]; then cp "$SITE" "$old"; had_site=1; fi
+mv -T "$tmp" "$SITE"
+restore_site(){
+    if ((had_site)); then install -m 0600 "$old" "$SITE"; else rm -f "$SITE"; fi
+    rm -f "$old"
+}
+install -d -m 0755 /run/patchbeacon-web
+install -d -m 0750 -o root -g root /var/log/patchbeacon-web
+if ! /usr/sbin/apache2 -f "$SITE" -t; then restore_site; die "Apache configuration invalid; previous config restored."; fi
+if ! systemctl enable --now patchbeacon-web.service; then
+    restore_site
+    die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
+fi
+# Verify TLS; never disable certificate checks.
+curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:127.0.0.1" -fsS --max-time 10)
+if [[ $CERT == "$CONF/tls/server.crt" ]]; then curl_args+=(--cacert "$CERT"); fi
+for i in {1..20}; do
+    if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
+    sleep 1
+done
+if ! curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null ||
+   ! page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/") || [[ $page != *PatchBeacon* ]]; then
+    systemctl stop patchbeacon-web.service || true
+    restore_site
+    if ((had_site)); then systemctl start patchbeacon-web.service || true; fi
+    die "Web health check failed. Inspect /var/log/patchbeacon-web/error.log and journalctl -u patchbeacon-web."
+fi
+rm -f "$old"
+log "Enabling scheduled monitoring and notification services"
+for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
+    systemctl enable --now "$timer"
+done
+if ((IMPORT)); then
+    systemctl start --no-block patchbeacon-sync.service
+    systemctl start --no-block patchbeacon-linux-sync.service
+fi
+log "Installation complete"
+printf '  URL: https://%s:%s/\n  Source revision: %s\n  Config: %s/config.toml\n' "$SERVER" "$PORT" "$(git -C "$APP" rev-parse HEAD)" "$CONF"
+if [[ $pending == yes ]]; then
+    printf '  Initial web account: Admin / Administrator\n  Change password at first login. Existing accounts were not reset.\n'
+fi
+if (("${#CIDRS[@]}"==0)); then
+    printf '  Local-only HTTPS. From your workstation, use:\n    ssh -L %s:127.0.0.1:%s YOUR_SSH_USER@SERVER\n  Open https://%s:%s/ using the tunnel (resolve the name locally if needed).\n' "$PORT" "$PORT" "$SERVER" "$PORT"
+fi
+printf '  TLS certificate: %s\n  Verify its fingerprint before trusting a self-signed certificate.\n' "$CERT"
+openssl x509 -in "$CERT" -noout -fingerprint -sha256
+printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-api -u patchbeacon-web\n'
+printf '  Register SSH targets and configure repository keys/notification channels separately.\n'
