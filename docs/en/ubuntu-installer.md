@@ -26,33 +26,22 @@ If curl is absent, install it with sudo apt install curl first, or download the 
 
 The installer provisions the patchbeacon non-login service user, PostgreSQL database and role, a venv, configuration directories, a pre-migration database backup, Alembic schema, Apache frontend and systemd services/timers. It checks HTTPS and the API health endpoint before enabling timers. Initial CSAF and Linux feed imports are requested asynchronously; data availability depends on the providers. Use --no-initial-import to skip explicitly starting imports; timers are still enabled.
 
-## First sign-in
+## First sign-in and network access
 
-By default the HTTPS listener is bound to 127.0.0.1:8443. From an administrator workstation with an existing SSH login to the collector:
+By default, Apache listens on all IPv4 interfaces (0.0.0.0:8443). The API remains bound to 127.0.0.1:8765. The installer discovers directly attached RFC1918 private IPv4 networks and authorizes those networks and local requests in Apache. It prints the preferred private address as the URL; the generated certificate covers the detected private IPv4 addresses and localhost. LAN access is available even before the initial password change: install only on a trusted LAN, change the publicly known default password immediately, and never forward this listener from the internet.
 
-```bash
-ssh -N -L 8443:127.0.0.1:8443 YOUR_SSH_USER@SERVER_IP
-```
+Open the printed HTTPS URL (for example https://192.168.2.200:8443/) and sign in as Admin with the initial password Administrator (case-sensitive). Independently verify the printed SHA-256 certificate fingerprint before trusting it. Password replacement remains mandatory before other protected API operations. Existing accounts and passwords are preserved.
 
-Open https://localhost:8443/ and sign in as Admin with the initial password Administrator (case-sensitive). These are web application credentials, not an Ubuntu or SSH login. Independently verify the SHA-256 fingerprint printed by the installer before trusting its self-signed certificate. The initial account must replace its password before any other protected API operation is available. The new password must have at least 12 characters and must differ from the initial password. Existing users and passwords are not reset by repeated installations.
+## Optional network settings
 
-## Management-network access
+- `--local-only`: loopback-only access via an SSH tunnel.
+- `--bind-address IPv4`: optionally bind one assigned private IPv4 address and loopback instead.
+- `--allow-cidr IPv4/CIDR`: replace detected networks with explicitly authorized management subnets; repeatable. While the initial password is pending, only subnets of directly attached private networks are permitted.
+- `--server-name NAME`: specify the DNS name or IPv4 address used for the certificate and URL.
+- `--tls-cert FILE --tls-key FILE`: provide a matching TLS certificate trusted by the server system CA store.
+- `--port PORT`: dedicated HTTPS port, default 8443.
 
-For direct access, choose a DNS name or IPv4 address that matches the TLS certificate from the outset. For example, on the initial installation:
-
-```bash
-sudo bash install-ubuntu-26.04.sh --server-name patchbeacon.example.internal
-```
-
-For first sign-in through the tunnel, resolve that name to 127.0.0.1 on your workstation temporarily and open https://patchbeacon.example.internal:8443/. The generated certificate includes localhost, 127.0.0.1 and the selected name.
-
-After changing the initial password, rerun with the same options plus an explicitly authorized IPv4 subnet:
-
-```bash
-sudo bash install-ubuntu-26.04.sh --server-name patchbeacon.example.internal --allow-cidr 192.168.10.0/24
-```
-
-Substitute your actual management network; multiple --allow-cidr options are permitted. Requests outside these networks (except local access) are denied by Apache. The installer refuses remote exposure while any enabled initial-password account is pending. It does not change firewall rules. A dedicated patchbeacon-web.service Apache instance uses its own configuration and listener. It does not reload, stop or alter the system Apache sites, ports.conf or firewall. A rerun briefly interrupts PatchBeacon itself. Use --port to select a free dedicated port; default 8443. For an existing trusted certificate provide both --tls-cert and --tls-key using absolute paths; the certificate must be trusted by the server's system CA store and match --server-name. The installer never disables certificate verification. Provide the same options on each rerun, otherwise the listener defaults to local access.
+The firewall is not modified automatically. If UFW is active, an administrator can explicitly authorize their subnet, for example `sudo ufw allow from 192.168.2.0/24 to any port 8443 proto tcp`. The dedicated Apache instance does not modify other sites. Re-running the installer updates the listener, ACL and generated certificate for current addresses without deleting data or resetting passwords. Old certificates are preserved; the active certificate path is in /etc/patchbeacon/apache.conf. Rerun after DHCP address changes to refresh SANs and ACLs. IPv6 access is not enabled by this configuration.
 
 ## Paths and operation
 
