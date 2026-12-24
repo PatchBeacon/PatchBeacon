@@ -1,9 +1,10 @@
-name: Ubuntu 26.04 installer
+name: Ubuntu LTS installers
 
 on:
   push:
     paths:
       - 'deploy/install-ubuntu-26.04.sh'
+      - 'deploy/install-ubuntu-24.04.sh'
       - 'deploy/systemd/patchbeacon-web.service'
       - '.github/workflows/installer-ubuntu.yml'
   workflow_dispatch:
@@ -13,7 +14,13 @@ permissions:
 
 jobs:
   install:
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.release }}
+    env:
+      INSTALLER: deploy/install-ubuntu-${{ matrix.release }}.sh
     timeout-minutes: 30
     steps:
       - name: Checkout exact commit
@@ -30,10 +37,24 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Syntax and option checks
         run: |
-          bash -n deploy/install-ubuntu-26.04.sh
-          bash deploy/install-ubuntu-26.04.sh --help
+          bash -n "$INSTALLER"
+          bash "$INSTALLER" --help
+      - name: Record existing PostgreSQL 16 clusters
+        if: matrix.release == '24.04'
+        run: |
+          if command -v pg_lsclusters >/dev/null; then
+            pg_lsclusters --no-header | awk '$1==16 {print $1,$2,$3}' > /tmp/patchbeacon-existing-pg16
+          else
+            touch /tmp/patchbeacon-existing-pg16
+          fi
       - name: Install using native Ubuntu packages and systemd
-        run: sudo bash deploy/install-ubuntu-26.04.sh --revision "$GITHUB_SHA" --no-initial-import
+        run: sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import
+      - name: Verify PostgreSQL 16 clusters preserved
+        if: matrix.release == '24.04'
+        run: |
+          pg_lsclusters --no-header | awk '$1==16 {print $1,$2,$3}' > /tmp/patchbeacon-after-pg16
+          diff -u /tmp/patchbeacon-existing-pg16 /tmp/patchbeacon-after-pg16
+          /usr/lib/postgresql/18/bin/psql --version
       - name: Verify default account and mandatory password change
         shell: bash
         run: |
@@ -72,7 +93,7 @@ jobs:
           PY
       - name: Rerun and verify existing credentials preserved
         run: |
-          sudo bash deploy/install-ubuntu-26.04.sh --revision "$GITHUB_SHA" --no-initial-import --allow-cidr 192.0.2.0/24
+          sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import --allow-cidr 192.0.2.0/24
           sudo python3 - <<'PY'
           import json, ssl, urllib.request, urllib.error
           from pathlib import Path
