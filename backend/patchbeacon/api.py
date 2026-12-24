@@ -114,6 +114,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request,exc):
         # Pydantic error input can contain passwords; never echo it.
+        if request.url.path=="/api/v1/auth/password":
+            return JSONResponse({"detail":"Invalid password request","code":"password_invalid"},422)
         return JSONResponse({"detail":"Invalid request"},422)
 
     @app.exception_handler(auth.AuthError)
@@ -126,6 +128,13 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
     @app.exception_handler(auth.Conflict)
     async def conflict(request,exc):
         return JSONResponse({"detail":"Resource busy or conflicting change"},409)
+
+    @app.exception_handler(auth.PasswordPolicyError)
+    async def password_policy(request,exc):
+        code=str(exc)
+        if code not in {"password_length","password_default","password_unchanged"}:
+            code="password_invalid"
+        return JSONResponse({"detail":"Invalid password","code":code},400)
 
     @app.exception_handler(ValueError)
     async def bad_value(request,exc):
