@@ -140,6 +140,8 @@ def main():
                     assert page.evaluate("window.pwned") is None
                     page.get_by_role("button",name="CVE-2025-1234",exact=True).click()
                     expect(dialog.get_by_text("CVE timeline",exact=True)).to_be_visible()
+                    expect(dialog.get_by_role("link",name="Open official CVE record",exact=True)).to_have_attribute("href","https://www.cve.org/CVERecord?id=CVE-2025-1234")
+                    expect(dialog.get_by_text("BSI / CERT-Bund advisories",exact=True)).to_be_visible()
                     dialog.get_by_role("button",name="Close",exact=True).click()
                     navigate(page,"Repositories")
                     native=page.locator("tr").filter(has_text="native-ci-host").first

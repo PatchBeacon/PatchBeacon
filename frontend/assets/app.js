@@ -56,12 +56,25 @@ async function render(){
 function metric(label,v,kind=""){
   return el("article",{class:"metric "+kind},el("span",{},t(label)),el("strong",{},number(v)));
 }
+function reasonSummary(reasons){
+  if(!reasons?.length)return dash(null);
+  return el("div",{},reasons.map(r=>{
+    const description=t("partial_"+r.code);
+    const context=[r.distribution,r.release].filter(Boolean).join(" ");
+    const details=r.expected?.join(", ")||r.feeds?.map(f=>f.source+" ("+date(f.checked_at)+")").join(", ")||"";
+    return el("div",{class:"partial-reason"},el("strong",{},description+(r.count!=null?" ("+number(r.count)+")":"")),
+      context||details?el("div",{class:"muted"},[context,details].filter(Boolean).join(" · ")):null,
+      r.issues?.length?el("ul",{},r.issues.map(x=>el("li",{},t(x)))):null,
+      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},dash(x.id)+" — "+t(x.status)))):null,
+      r.breakdown?.length?el("ul",{},r.breakdown.map(x=>el("li",{},t("finding_reason_"+x.reason)+": "+number(x.count)))):null);
+  }));
+}
 function hostRows(rows,compact=false){
-  return table(compact?["host_key","host_status","last_assessment"]:["host_key","hostname","enabled","host_status","interval","next_scan","last_assessment","actions"],
+  return table(compact?["host_key","host_status","last_assessment"]:["host_key","hostname","enabled","host_status","partial_reason","interval","next_scan","last_assessment","actions"],
     rows.map(h=>{
       const id=link(h.host_key,()=>go("host",{host_key:h.host_key}));
       return compact?[id,pill(statusOf(h)),date(h.last_assessed_at)]:[
-        id,h.hostname,pill(h.enabled?"enabled":"disabled"),pill(statusOf(h)),number(h.interval_minutes),
+        id,h.hostname,pill(h.enabled?"enabled":"disabled"),pill(statusOf(h)),reasonSummary(h.partial_reasons),number(h.interval_minutes),
         date(h.next_scan_at),date(h.last_assessed_at),hostActions(h)];
     }));
 }
@@ -154,8 +167,8 @@ function tabs(items,current,change){
     "aria-pressed":String(k===current),onclick:()=>change(k)},t(k))));
 }
 function historyTables(data,key){
-  const box=el("div",{},panel("history",table(["time","trigger","status","stage","error_code","snapshot"],
-    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),dash(r.stage),dash(r.error_code),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
+  const box=el("div",{},panel("history",table(["time","trigger","status","partial_reason","stage","error_code","snapshot"],
+    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),reasonSummary(r.partial_reasons),dash(r.stage),dash(r.error_code),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
     panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
       data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
         number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),
@@ -172,13 +185,14 @@ async function hostDetail(params){
   const change=(values)=>go("host",{host_key:key,tab,assessment_id:assessmentId,snapshot_id:snapshotId,...values});
   const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined})));
   if(tab==="history"){
+    if(offset===0&&history.scan_runs[0]?.status==="PARTIAL")result.append(panel("partial_reason",reasonSummary(history.scan_runs[0].partial_reasons)));
     result.append(historyTables(history,key));pager(result,offset,LIMIT,Math.max(history.scan_runs.length,history.assessments.length),o=>change({offset:o}));
   }else if(tab==="findings"){
     if(!assessmentId)result.append(panel(null,el("p",{class:"muted"},t("no_assessment"))));
     else{
       const data=await api(query("/assessments/"+segment(assessmentId),{limit:LIMIT,offset,cve:params.cve,status:params.status}));
       result.append(panel("assessment",kv([["assessment","#"+assessmentId],["time",date(data.assessed_at)],["snapshot",data.snapshot_id]]),
-        el("p",{class:"muted"},t("coverage_note")),technical(data.summary)));
+        el("p",{class:"muted"},t("coverage_note")),data.summary.partial_reasons?.length?reasonSummary(data.summary.partial_reasons):null,technical(data.summary)));
       result.append(findingFilter(params,false,v=>change({...v,offset:0})));
       result.append(panel(null,findingTable(data.findings.map(details=>({host_key:key,assessment_id:assessmentId,details})),false)));
       pager(result,offset,LIMIT,data.findings.length,o=>change({offset:o}));
@@ -207,15 +221,35 @@ function findingTable(rows,host=true){
       link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.installed_version),dash(f.fixed_version),
       pill(f.status),pill(f.repository_fix),pill(f.repository_intelligence?.status),button("detail",()=>findingDetail(r))];}));
 }
+function externalLink(url,label){
+  try{
+    const parsed=new URL(url);
+    if(parsed.protocol!=="https:"||parsed.username||parsed.password||parsed.port)return null;
+    return el("a",{href:parsed.href,target:"_blank",rel:"noopener noreferrer"},label);
+  }catch{return null;}
+}
+function sourceLinks(links,cve,preferred){
+  const groups=[["cert","cert_links"],["distribution","distro_links"],["distribution_advisory","distro_advisory_links"],["advisory","other_advisory_links"]];
+  const ordered=[...links].sort((a,b)=>Number(b.distribution===preferred)-Number(a.distribution===preferred));
+  const sections=groups.map(([kind,label])=>{
+    const rows=ordered.filter(x=>x.kind===kind);
+    const list=rows.map(x=>el("li",{},externalLink(x.url,x.label+(x.format==="csaf"?" ("+t("source_csaf")+")":"")),
+      x.distribution&&x.label!==x.distribution?" — "+x.distribution:"",
+      preferred&&x.distribution===preferred?" · "+t("matching_distro"):""));
+    return el("section",{},el("h3",{},t(label)),rows.length?el("ul",{},list):el("p",{class:"muted"},t("no_source_links")));
+  });
+  return panel("source_links",el("p",{},externalLink("https://www.cve.org/CVERecord?id="+encodeURIComponent(cve),t("catalog_official"))),
+    sections,el("p",{class:"muted"},t("source_links_note")));
+}
 async function findingDetail(row){
   const session=state.token;
   const f=row.details;
-  const [advisories,timeline]=await Promise.all([api("/cves/"+segment(f.cve)+"/advisories?limit=50"),
-    api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30}))]);
+  const [advisories,timeline,links]=await Promise.all([api("/cves/"+segment(f.cve)+"/advisories?limit=50"),
+    api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30})),api("/cves/"+segment(f.cve)+"/links")]);
   if(session!==state.token)return;
   showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],
     ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),
-    el("p",{class:"muted"},t("coverage_note")),technical(f,"rule"),
+    el("p",{class:"muted"},t("coverage_note")),sourceLinks(links,f.cve,f.rule_distribution),technical(f,"rule"),
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
     panel("timeline",table(["time","status","detail"],timeline.observations.map(o=>[date(o.assessed_at),
       pill(o.observation),technical(o.findings)])))));
@@ -240,13 +274,13 @@ async function catalog(params){
 }
 async function catalogDetail(row){
   const session=state.token;
-  const advisories=await api("/cves/"+segment(row.cve)+"/advisories?limit=100");
+  const [advisories,links]=await Promise.all([api("/cves/"+segment(row.cve)+"/advisories?limit=100"),api("/cves/"+segment(row.cve)+"/links")]);
   if(session!==state.token)return;
   showModal(row.cve,el("div",{},kv([["catalog_title",dash(row.title)],["catalog_release",dash(row.release_date)],
     ["catalog_advisory_date",dash(row.advisory_date)],["catalog_sources",row.sources.join(", ")],
     ["catalog_rules",number(row.rule_count)],["advisories",number(row.advisory_count)]]),
     el("p",{class:"form-hint"},t("catalog_note")),
-    el("p",{},el("a",{href:"https://www.cve.org/CVERecord?id="+encodeURIComponent(row.cve),target:"_blank",rel:"noopener noreferrer"},t("catalog_official"))),
+    sourceLinks(links,row.cve),
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
     el("p",{class:"muted"},t("catalog_revision_limit")),
     button("findings",()=>go("findings",{cve:row.cve}))));

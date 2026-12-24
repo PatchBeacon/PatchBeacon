@@ -1057,3 +1057,28 @@ Object.assign(strings, {
   catalog_official:["Open official CVE record","Offiziellen CVE-Eintrag öffnen"],
   catalog_revision_limit:["Up to 100 imported CSAF revisions are shown; the count above refers to distinct advisories.","Bis zu 100 importierte CSAF-Revisionen werden angezeigt; die Anzahl oben bezeichnet unterschiedliche Meldungen."]
 });
+
+Object.assign(strings, {
+  partial_reason:["Reason for incomplete scan","Grund für unvollständigen Scan"],
+  partial_no_native_feed:["No native distribution feed supported","Kein eigener Distributionsfeed unterstützt"],
+  partial_feed_missing:["Required vendor feed has not been imported","Benötigter Herstellerfeed fehlt"],
+  partial_feed_release_missing:["Vendor feed has no rules for this release","Herstellerfeed enthält keine Regeln für diese Version"],
+  partial_feed_stale:["Vendor feed not checked within 24 hours","Herstellerfeed seit über 24 Stunden nicht erfolgreich geprüft"],
+  partial_unknown_findings:["Unresolved rule findings","Ungeklärte Regelbefunde"],
+  partial_repository_missing:["No repository observation saved","Keine Paketquellen-Erfassung gespeichert"],
+  partial_repository_issues:["Repository inventory issues","Probleme bei der Paketquellen-Erfassung"],
+  partial_repository_unverified:["Live repository indexes not verified","Live-Paketquellen nicht verifiziert"],
+  partial_historical_details_missing:["Historical details unavailable; rescan for diagnosis","Historische Details fehlen; erneut scannen"],
+  finding_reason_unknown:["Unknown reason","Unbekannter Grund"],
+  finding_reason_upstream_candidate_only:["Upstream candidate only","Nur Upstream-Kandidat"],
+  finding_reason_vendor_feed_not_recently_checked:["Vendor feed stale","Herstellerfeed veraltet"],
+  source_links:["Original source links","Originalquellen"],
+  cert_links:["BSI / CERT-Bund advisories","BSI / CERT-Bund-Meldungen"],
+  distro_links:["Distribution CVE entries","CVE-Einträge der Distributionen"],
+  distro_advisory_links:["Distribution advisories","Distributionsmeldungen"],
+  other_advisory_links:["Other CSAF advisories","Weitere CSAF-Meldungen"],
+  source_csaf:["CSAF document","CSAF-Dokument"],
+  matching_distro:["Rule distribution","Distribution der Regel"],
+  no_source_links:["No imported link available","Kein importierter Link verfügbar"],
+  source_links_note:["Links are based on imported associations. They do not prove that a particular host or package is affected; external pages may be unavailable.","Links basieren auf importierten Zuordnungen. Sie beweisen keine Betroffenheit eines bestimmten Hosts oder Pakets; externe Seiten können nicht erreichbar sein."]
+});
