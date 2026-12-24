@@ -245,7 +245,7 @@ async function findingDetail(row){
   const session=state.token;
   const f=row.details;
   const [advisories,timeline,links]=await Promise.all([api("/cves/"+segment(f.cve)+"/advisories?limit=50"),
-    api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30})),api("/cves/"+segment(f.cve)+"/links")]);
+    api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30})),api(query("/cves/"+segment(f.cve)+"/links",{assessment_id:row.assessment_id}))]);
   if(session!==state.token)return;
   showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],
     ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),

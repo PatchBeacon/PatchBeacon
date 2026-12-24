@@ -1082,3 +1082,17 @@ Object.assign(strings, {
   no_source_links:["No imported link available","Kein importierter Link verfügbar"],
   source_links_note:["Links are based on imported associations. They do not prove that a particular host or package is affected; external pages may be unavailable.","Links basieren auf importierten Zuordnungen. Sie beweisen keine Betroffenheit eines bestimmten Hosts oder Pakets; externe Seiten können nicht erreichbar sein."]
 });
+
+Object.assign(strings, {
+  finding_reason_distribution_scope_mismatch:["Distribution/release does not match rule","Distribution oder Release passt nicht zur Regel"],
+  finding_reason_distribution_variant_mismatch:["Distribution variant does not match","Distributionsvariante stimmt nicht überein"],
+  finding_reason_architecture_mismatch:["Architecture does not match","Architektur stimmt nicht überein"],
+  finding_reason_unverified_vendor_product_stream:["Vendor product stream not verified","Hersteller-Produktstream nicht verifiziert"],
+  finding_reason_unverified_package_or_advisory_scope:["Package origin or advisory scope not verified","Paketherkunft oder Geltungsbereich der Meldung nicht verifiziert"],
+  finding_reason_unsupported_package_scope:["Unsupported package scope","Paket-Geltungsbereich nicht unterstützt"],
+  finding_reason_package_scope_mismatch:["Package scope does not match","Paket-Geltungsbereich stimmt nicht überein"],
+  finding_reason_vendor_status_unknown:["Vendor status unknown","Herstellerstatus unbekannt"],
+  finding_reason_no_version_boundary:["No reliable affected/fixed version boundary","Keine verlässliche betroffene oder korrigierte Versionsgrenze"],
+  finding_reason_outside_observed_affected_version:["Outside observed affected version","Außerhalb der beobachteten betroffenen Version"],
+  finding_reason_version_comparison_failed:["Version comparison failed","Versionsvergleich fehlgeschlagen"]
+});

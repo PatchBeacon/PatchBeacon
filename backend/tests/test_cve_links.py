@@ -7,6 +7,7 @@ class SourceLinksTests(unittest.TestCase):
         url="https://wid.cert-bund.de/portal/wid/securityadvisory?name=WID-SEC-2026-1234"
         self.assertEqual(cert_page("bsi-test",source,[dict(category="self",url=url)],[]),url)
         self.assertEqual(cert_page("WID-SEC-2026-1234",source,[],[]),url)
+        self.assertEqual(cert_page("WID-SEC-W-2026-1234",source,[],[]),url)
         self.assertIsNone(cert_page("bsi-test",source,[dict(category="self",url="javascript:alert(1)")],[]))
         self.assertIsNone(cert_page("WID-SEC-2026-1234","https://evil.example/x",[],[]))
     def test_distribution(self):

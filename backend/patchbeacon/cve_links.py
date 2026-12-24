@@ -4,7 +4,7 @@ from urllib.parse import urlsplit, urlencode
 from sqlalchemy import text
 
 CVE=re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
-WID=re.compile(r"WID-SEC-[0-9]{4}-[0-9]+",re.I)
+WID=re.compile(r"WID-SEC-(?:W-)?[0-9]{4}-[0-9]+",re.I)
 TRACKERS={
     "debian":"https://security-tracker.debian.org/tracker/{}",
     "ubuntu":"https://ubuntu.com/security/{}",
@@ -43,7 +43,7 @@ def cert_page(tracking_id,source_url,references,aliases):
             ids.append(alias.get("text"))
     for value in ids:
         if isinstance(value,str) and WID.fullmatch(value):
-            return "https://wid.cert-bund.de/portal/wid/securityadvisory?"+urlencode({"name":value.upper()})
+            return "https://wid.cert-bund.de/portal/wid/securityadvisory?"+urlencode({"name":value.upper().replace("WID-SEC-W-","WID-SEC-")})
     return None
 
 def distribution_link(cve,distro,release=None,advisory_id=None):
@@ -56,7 +56,7 @@ def distribution_link(cve,distro,release=None,advisory_id=None):
             return "https://errata.almalinux.org/"+release.split(".")[0]+"/"+advisory_id.replace(":","-")+".html"
     return None
 
-def links_for_cve(engine,cve):
+def links_for_cve(engine,cve,*,assessment_id=None):
     if not CVE.fullmatch(cve):
         raise ValueError("Invalid CVE")
     with engine.connect() as conn:
@@ -74,6 +74,22 @@ def links_for_cve(engine,cve):
             FROM linux_package_rules r JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
             WHERE r.cve=:cve ORDER BY r.distribution,r.release,advisory_id,rule_url LIMIT 500
         """),dict(cve=cve)).mappings().all()
+        historical=[]
+        if assessment_id is not None:
+            historical=conn.execute(text("""
+                SELECT DISTINCT details->'rule'->>'distribution' AS distribution,
+                    details->'rule'->>'release' AS release,
+                    details->'rule'->>'source' AS rule_url
+                FROM host_assessment_findings WHERE assessment_id=:id AND cve=:cve
+                LIMIT 200
+            """),dict(id=assessment_id,cve=cve)).mappings().all()
+    distros=list(distros)
+    for row in historical:
+        item=dict(row,advisory_id=None)
+        url=https_url(item["rule_url"])
+        if url and urlsplit(url).hostname in ("osv.dev","bodhi.fedoraproject.org"):
+            item["advisory_id"]=urlsplit(url).path.rsplit("/",1)[-1].replace("%3A",":").replace("%3a",":")
+        distros.append(item)
     result=[]
     seen=set()
     def append(kind,label,url,**extra):
