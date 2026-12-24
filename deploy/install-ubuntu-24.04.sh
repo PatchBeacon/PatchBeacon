@@ -27,10 +27,10 @@ usage(){
     cat <<'HELP'
 Usage: sudo bash install-ubuntu-24.04.sh [options]
   --server-name NAME      TLS name / Apache ServerName (default selected IPv4)
-  --bind-address IPv4     Override the default-route IPv4 address (private LAN)
+  --bind-address IPv4     Optional single private IPv4 listener (plus loopback)
   --local-only            Listen only on loopback; use an SSH tunnel
   --port PORT             Dedicated HTTPS port (default 8443)
-  --allow-cidr IPv4/CIDR  Management subnet, repeatable (default: connected LAN)
+  --allow-cidr IPv4/CIDR  Management subnet, repeatable (default: connected private LANs)
   --tls-cert FILE         Existing trusted PEM certificate/full chain
   --tls-key FILE          Matching private key (both options required together)
   --revision SHA          Install a specific reviewed Git commit (fresh install only)
@@ -38,7 +38,7 @@ Usage: sudo bash install-ubuntu-24.04.sh [options]
   --no-initial-import     Enable timers without explicitly starting feed imports
   --help                  Show help
 
-Default: HTTPS on the private IPv4 default-route interface and loopback.
+Default: HTTPS on all IPv4 interfaces (0.0.0.0), with access restricted to connected private networks.
 The initial password is publicly known: install only on a trusted LAN.
 Re-running repairs the installer-managed deployment without resetting accounts,
 changing the checkout revision or replacing application configuration.
@@ -190,52 +190,63 @@ python3 -c 'import sys; assert sys.version_info >= (3,11)'
 for cmd in git python3 psql pg_lsclusters apache2ctl gpg ssh rpm rpmkeys curl openssl; do
     command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
 done
-# Determine the source address on the preferred IPv4 default-route interface.
-# Route lookup is local to the kernel; no packets are sent to the probe address.
-BIND=127.0.0.1
-LAN_CIDR=""
+# The listener is wildcard IPv4 by default; address discovery is only used
+# for the URL, certificate SANs and the default private-network ACL.
+BIND=0.0.0.0
+PRIMARY=127.0.0.1
+LAN_CIDRS=()
+LAN_IPS=()
 if ((LOCAL_ONLY)); then
+    BIND=127.0.0.1
     (("${#CIDRS[@]}"==0)) && [[ -z $BIND_ADDRESS ]] || die "--local-only conflicts with network options."
 else
     selection=$(python3 - "$BIND_ADDRESS" <<'PY'
 import ipaddress, json, subprocess, sys
 def ip(*args):
     return json.loads(subprocess.check_output(["ip","-j","-4",*args],text=True))
-explicit=sys.argv[1]
-if explicit:
-    wanted=ipaddress.IPv4Address(explicit)
-    interfaces=ip("addr","show","scope","global")
-else:
-    routes=[r for r in ip("route","show","default") if r.get("dev") and r["dev"]!="lo"]
-    if not routes:
-        raise SystemExit("No IPv4 default route; use --bind-address or --local-only.")
-    route=min(routes,key=lambda r:r.get("metric",0))
-    dev=route["dev"]
-    source=route.get("prefsrc")
-    if not source:
-        lookup=ip("route","get","1.1.1.1","oif",dev)
-        source=lookup[0].get("prefsrc") if lookup else None
-    if not source:
-        raise SystemExit("No usable default-route source address; use --bind-address.")
-    wanted=ipaddress.IPv4Address(source)
-    interfaces=ip("addr","show","dev",dev,"scope","global")
-for interface in interfaces:
+private=[ipaddress.IPv4Network(x) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
+addresses={}
+for interface in ip("addr","show","up","scope","global"):
     for addr in interface.get("addr_info",[]):
-        if addr.get("family")=="inet" and addr.get("local")==str(wanted):
-            network=ipaddress.IPv4Network(f"{wanted}/{addr['prefixlen']}",strict=False)
-            private=[ipaddress.IPv4Network(x) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
-            if not any(network.subnet_of(p) for p in private):
-                raise SystemExit("Automatic LAN access requires an RFC1918 IPv4 subnet; use --local-only or select a private --bind-address.")
-            print(wanted,network,interface["ifname"])
-            sys.exit(0)
-raise SystemExit("Selected IPv4 address is not assigned to a local interface.")
+        if addr.get("family")!="inet":
+            continue
+        address=ipaddress.IPv4Address(addr["local"])
+        network=ipaddress.IPv4Network(f"{address}/{addr['prefixlen']}",strict=False)
+        if any(network.subnet_of(p) for p in private):
+            addresses[str(address)]=str(network)
+explicit=sys.argv[1]
+if explicit and explicit not in addresses:
+    raise SystemExit("--bind-address must be an assigned private IPv4 address.")
+preferred=None
+try:
+    routes=ip("route","get","1.1.1.1")
+    if routes:
+        preferred=routes[0].get("prefsrc")
+except subprocess.CalledProcessError:
+    pass
+primary=explicit or (preferred if preferred in addresses else next(iter(sorted(addresses)), "127.0.0.1"))
+print(primary)
+for address,network in sorted(addresses.items()):
+    print(address,network)
 PY
-    ) || die "Unable to determine safe LAN listener."
-    read -r BIND LAN_CIDR IFACE <<<"$selection"
-    if (("${#CIDRS[@]}"==0)); then CIDRS=("$LAN_CIDR"); fi
-    log "Network interface: $IFACE ($BIND); management network: ${CIDRS[*]}"
+    ) || die "Unable to determine local network settings."
+    mapfile -t selection_lines <<<"$selection"
+    PRIMARY=${selection_lines[0]}
+    for line in "${selection_lines[@]:1}"; do
+        read -r address subnet <<<"$line"
+        if [[ -z $BIND_ADDRESS || $address == "$BIND_ADDRESS" ]]; then
+            LAN_IPS+=("$address")
+            LAN_CIDRS+=("$subnet")
+        fi
+    done
+    if [[ -n $BIND_ADDRESS ]]; then BIND=$BIND_ADDRESS; fi
+    if (("${#CIDRS[@]}"==0)); then CIDRS=("${LAN_CIDRS[@]}"); fi
+    if (("${#CIDRS[@]}"==0)); then
+        log "No connected private IPv4 subnet found; only local requests are authorized."
+    fi
+    log "HTTPS listener: $BIND; preferred address: $PRIMARY; allowed networks: ${CIDRS[*]}"
 fi
-if [[ -z $SERVER ]]; then SERVER=$BIND; if ((LOCAL_ONLY)); then SERVER=localhost; fi; fi
+if [[ -z $SERVER ]]; then SERVER=$PRIMARY; if [[ $PRIMARY == 127.0.0.1 ]]; then SERVER=localhost; fi; fi
 
 python3 - "$SERVER" "${CIDRS[@]}" <<'PY'
 import ipaddress, re, sys
@@ -404,12 +415,12 @@ PY
 )
 if ((!LOCAL_ONLY)) && [[ $pending == yes ]]; then
     log "WARNING: the initial administrator password is publicly known. Change it immediately on this trusted LAN."
-    # While the initial password remains, never allow routed management networks.
-    python3 - "$LAN_CIDR" "${CIDRS[@]}" <<'PY'
+    # Do not authorize routed or public networks while the default password is active.
+    python3 - "${LAN_CIDRS[*]}" "${CIDRS[@]}" <<'PY'
 import ipaddress,sys
-lan=ipaddress.IPv4Network(sys.argv[1])
-if any(not ipaddress.IPv4Network(c).subnet_of(lan) for c in sys.argv[2:]):
-    raise SystemExit("Initial password pending: restrict --allow-cidr to the connected LAN, or use --local-only.")
+lans=[ipaddress.IPv4Network(c) for c in sys.argv[1].split()]
+if any(not any(ipaddress.IPv4Network(c).subnet_of(lan) for lan in lans) for c in sys.argv[2:]):
+    raise SystemExit("Initial password pending: restrict --allow-cidr to connected private LANs, or use --local-only.")
 PY
 fi
 log "Installing systemd services"
@@ -440,8 +451,8 @@ if [[ -z $CERT ]]; then
     GENERATED_CERT=1
     install -d -m 0700 -o root -g root "$CONF/tls"
     san=DNS:localhost,IP:127.0.0.1
-    if [[ $BIND != 127.0.0.1 ]]; then san+=,IP:$BIND; fi
-    if [[ $SERVER != localhost && $SERVER != "$BIND" && $SERVER != 127.0.0.1 ]]; then
+    for address in "${LAN_IPS[@]}"; do san+=,IP:$address; done
+    if [[ $SERVER != localhost && $SERVER != 127.0.0.1 && ",$san," != *",IP:$SERVER,"* ]]; then
         if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then san+=,IP:$SERVER
         else san+=,DNS:$SERVER; fi
     fi
@@ -502,11 +513,15 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
     Require all denied
 </Directory>
 APACHE
-    printf 'Listen 127.0.0.1:%s https\n' "$PORT"
-    if [[ $BIND != 127.0.0.1 ]]; then
-        printf 'Listen %s:%s https\n<VirtualHost 127.0.0.1:%s %s:%s>\n' "$BIND" "$PORT" "$PORT" "$BIND" "$PORT"
+    if [[ $BIND == 0.0.0.0 ]]; then
+        printf 'Listen 0.0.0.0:%s https\n<VirtualHost *:%s>\n' "$PORT" "$PORT"
     else
-        printf '<VirtualHost 127.0.0.1:%s>\n' "$PORT"
+        printf 'Listen 127.0.0.1:%s https\n' "$PORT"
+        if [[ $BIND != 127.0.0.1 ]]; then
+            printf 'Listen %s:%s https\n<VirtualHost 127.0.0.1:%s %s:%s>\n' "$BIND" "$PORT" "$PORT" "$BIND" "$PORT"
+        else
+            printf '<VirtualHost 127.0.0.1:%s>\n' "$PORT"
+        fi
     fi
     printf 'ServerName %s\nSSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$SERVER" "$CERT" "$KEY"
     cat "$APP/deploy/apache/patchbeacon-web.example.conf"
@@ -531,7 +546,7 @@ if ! systemctl enable --now patchbeacon-web.service; then
     die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
 fi
 # Verify TLS; never disable certificate checks.
-curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:$BIND" -fsS --max-time 10)
+curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:$PRIMARY" -fsS --max-time 10)
 if ((GENERATED_CERT)); then curl_args+=(--cacert "$CERT"); fi
 for i in {1..20}; do
     if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
@@ -562,7 +577,7 @@ if ((LOCAL_ONLY)); then
     printf '  Local-only HTTPS. From your workstation, use:\n    ssh -L %s:127.0.0.1:%s YOUR_SSH_USER@SERVER\n  Open https://%s:%s/ using the tunnel (resolve the name locally if needed).\n' "$PORT" "$PORT" "$SERVER" "$PORT"
 fi
 if ((!LOCAL_ONLY)); then
-    printf '  Listening on: %s:%s (and loopback)\n  Allowed network(s): %s\n' "$BIND" "$PORT" "${CIDRS[*]}"
+    printf '  Listening on: %s:%s\n  Allowed network(s): %s\n' "$BIND" "$PORT" "${CIDRS[*]}"
 fi
 printf '  TLS certificate: %s\n  Verify its fingerprint before trusting a self-signed certificate.\n' "$CERT"
 openssl x509 -in "$CERT" -noout -fingerprint -sha256
