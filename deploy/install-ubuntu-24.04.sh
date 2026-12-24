@@ -194,7 +194,7 @@ if [[ -n $CERT ]]; then
 fi
 log "Preparing local PostgreSQL 18 (peer authentication; no DB password)"
 mapfile -t clusters < <(pg_lsclusters --no-header | awk '$1=="18"{print $2}')
-if (("${#clusters[@]}"==0)); then pg_createcluster 18 main --start; clusters=(main); fi
+if (("${#clusters[@]}"==0)); then pg_createcluster --locale=C.UTF-8 --encoding=UTF8 18 main --start; clusters=(main); fi
 (("${#clusters[@]}"==1)) || die "Multiple PostgreSQL 18 clusters; configure manually."
 CLUSTER=${clusters[0]}
 [[ $CLUSTER =~ ^[A-Za-z0-9_]+$ ]] || die "Unsupported cluster name."
@@ -225,9 +225,11 @@ if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='patchbeacon'") ==
 fi
 [[ $(sql -Atc "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname='patchbeacon'") == t ]] || die "Unsafe existing database role."
 if [[ $(sql -Atc "SELECT count(*) FROM pg_database WHERE datname='patchbeacon'") == 0 ]]; then
-    sql -c 'CREATE DATABASE patchbeacon OWNER patchbeacon'
+    sql -c "CREATE DATABASE patchbeacon OWNER patchbeacon TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"
 fi
 [[ $(sql -Atc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='patchbeacon'") == patchbeacon ]] || die "Unexpected database owner."
+[[ $(sql -Atc "SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname='patchbeacon'") == UTF8 ]] ||
+    die "Existing PatchBeacon database is not UTF8. Back up and migrate it manually; no database will be deleted."
 runuser -u patchbeacon -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/postgresql -p "$DBPORT" -d patchbeacon -Atc 'SELECT current_user' | grep -qx patchbeacon ||
     die "Local peer connection failed. Review PostgreSQL authentication manually."
 
