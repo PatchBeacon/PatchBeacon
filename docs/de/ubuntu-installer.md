@@ -1,12 +1,20 @@
-# Automatischer Ubuntu-Server-26.04-Installer
+# Automatische Installer für Ubuntu Server 24.04 und 26.04
 
 [English](../en/ubuntu-installer.md)
 
-Der Installer ist für eine frische, vertrauenswürdige Ubuntu-Server-26.04-LTS-Installation mit systemd vorgesehen. Er prüft installierte APT-Pakete und installiert nur fehlende Pakete. PostgreSQL 18 stammt aus den Ubuntu-Paketquellen; der Datenbankzugriff erfolgt lokal per Unix-Socket mit Peer-Authentifizierung. Python-Abhängigkeiten werden in einer eigenen virtuellen Umgebung installiert. Kein systemweites pip, kein zusätzliches APT-Fremdrepository, kein Container und kein Node-Build erforderlich.
+Der Installer ist für eine frische, vertrauenswürdige Ubuntu-Server-24.04- oder 26.04-LTS-Installation mit systemd vorgesehen. Er prüft installierte APT-Pakete und installiert nur fehlende Pakete. Ubuntu 26.04 bezieht PostgreSQL 18 aus den Ubuntu-Paketquellen. Ubuntu 24.04 (Noble) liefert PostgreSQL 16; der Installer prüft zunächst, ob PostgreSQL 18 bereits installiert oder über vorhandene Quellen verfügbar ist. Nur wenn dies nicht der Fall ist, richtet er auf amd64, arm64 oder ppc64el die offizielle PostgreSQL-Paketquelle noble-pgdg ein, prüft den veröffentlichten primären Signaturschlüssel-Fingerabdruck, bindet den Schlüssel per Signed-By an die Quelle und bevorzugt per APT-Pinning Ubuntu-Pakete für sonstige Abhängigkeiten. Bestehende Paketquellen werden nicht überschrieben; PostgreSQL-16-Cluster werden weder migriert noch gelöscht. Der Datenbankzugriff erfolgt lokal per Unix-Socket mit Peer-Authentifizierung. Python-Abhängigkeiten werden in einer eigenen virtuellen Umgebung installiert. Kein systemweites pip, kein Container und kein Node-Build erforderlich. Die zusätzliche offizielle PGDG-Quelle wird nur auf 24.04 benötigt, falls vorhandene Quellen PostgreSQL 18 nicht bereitstellen.
 
 ## Installation
 
-Skript herunterladen und vor der Ausführung als root prüfen:
+Passendes Skript für die installierte Ubuntu-Version herunterladen und vor der Ausführung als root prüfen. Für 24.04:
+
+```bash
+curl -fL https://raw.githubusercontent.com/PatchBeacon/PatchBeacon/main/deploy/install-ubuntu-24.04.sh -o install-ubuntu-24.04.sh
+less install-ubuntu-24.04.sh
+sudo bash install-ubuntu-24.04.sh
+```
+
+Für 26.04:
 
 ```bash
 curl -fL https://raw.githubusercontent.com/PatchBeacon/PatchBeacon/main/deploy/install-ubuntu-26.04.sh -o install-ubuntu-26.04.sh
@@ -70,4 +78,4 @@ Der Installer erfindet keine SSH-Zugangsdaten zu Zielhosts, Repository-Schlüsse
 
 ## Grenzen
 
-Dies ist ein Installer für die Entwicklungsvorschau, kein automatisches Release-Upgrade oder Deinstallationsprogramm. Fremde vorhandene Installationspfade, gleichnamige fremde Datenbankobjekte oder mehrere PostgreSQL-18-Cluster werden nicht automatisch übernommen. Bestehende Anwendungskonfiguration bleibt erhalten, muss aber auf die eingerichtete lokale Datenbank zeigen. Für externe Datenbanken die [manuelle Installation](installation.md) verwenden. Kein automatischer Rollback migrierter Daten. Bei Fehlern zuerst die ausgegebene Ursache prüfen. Sicherungen sammeln sich an; Aufbewahrung und Speicherplatz prüfen. Netzwerkzugriff auf Ubuntu-, GitHub- und Python-Paketquellen ist erforderlich. Der Installer-CI-Test nutzt einen echten Ubuntu-26.04-Runner mit nativem systemd, PostgreSQL und Apache.
+Dies ist ein Installer für die Entwicklungsvorschau, kein automatisches Release-Upgrade oder Deinstallationsprogramm. Fremde vorhandene Installationspfade, gleichnamige fremde Datenbankobjekte oder mehrere PostgreSQL-18-Cluster werden nicht automatisch übernommen. Bestehende Anwendungskonfiguration bleibt erhalten, muss aber auf die eingerichtete lokale Datenbank zeigen. Für externe Datenbanken die [manuelle Installation](installation.md) verwenden. Kein automatischer Rollback migrierter Daten. Bei Fehlern zuerst die ausgegebene Ursache prüfen. Sicherungen sammeln sich an; Aufbewahrung und Speicherplatz prüfen. Netzwerkzugriff auf Ubuntu-, GitHub- und Python-Paketquellen ist erforderlich. Die Installer-CI umfasst Ubuntu 24.04 und 26.04 mit nativem systemd, PostgreSQL und Apache. In sämtlichen Beispielen jeweils das zur Betriebssystemversion passende Skript verwenden. Der 24.04-Installer belässt bestehende PostgreSQL-Cluster und manuell konfigurierte APT-Quellen; gemeinsam verwendete PostgreSQL-Bibliotheken und Cluster-Verwaltungspakete müssen gegebenenfalls auf kompatible Versionen aktualisiert werden. Weitere Informationen in der [offiziellen PostgreSQL-APT-Anleitung](https://www.postgresql.org/download/linux/ubuntu/).
