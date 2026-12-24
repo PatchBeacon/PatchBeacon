@@ -1012,3 +1012,12 @@ Object.assign(strings, {
 });
 
 Object.assign(strings, {initial_password:["Change the initial password before using PatchBeacon.","Ändere das Initialpasswort, bevor du PatchBeacon verwendest."]});
+
+Object.assign(strings, {
+  password_length:["Choose a password with 12–256 characters.","Wähle ein Passwort mit 12–256 Zeichen."],
+  password_default:["The initial password Administrator cannot be reused.","Das Initialpasswort Administrator darf nicht erneut verwendet werden."],
+  password_unchanged:["The new password must differ from the current password.","Das neue Passwort muss sich vom aktuellen Passwort unterscheiden."],
+  password_invalid:["Check the password fields (12–256 characters for the new password).","Prüfe die Passwortfelder (12–256 Zeichen für das neue Passwort)."],
+  password_confirm:["Confirm new password","Neues Passwort bestätigen"],
+  password_mismatch:["The new passwords do not match.","Die neuen Passwörter stimmen nicht überein."]
+});
