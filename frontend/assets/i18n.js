@@ -1034,3 +1034,26 @@ Object.assign(strings, {
   ssh_password_hint:["Passwords are encrypted at rest. Leave empty on edit to keep the current password for the same endpoint. HTTP transmits credentials unencrypted; use HTTPS in production.","Passwörter werden verschlüsselt gespeichert. Beim Bearbeiten leer lassen, um das Passwort für denselben Zielserver zu behalten. HTTP überträgt Zugangsdaten unverschlüsselt; produktiv HTTPS verwenden."],
   ssh_password_required:["Enter the SSH password for this host.","Gib das SSH-Passwort für diesen Host ein."]
 });
+
+Object.assign(strings, {
+  catalog:["CVE catalogue","CVE-Katalog"],
+  catalog_desc:["Browse all locally imported CVEs independently of monitored hosts.","Alle lokal importierten CVEs unabhängig von überwachten Hosts durchsuchen."],
+  catalog_since:["Published since (inclusive, UTC)","Veröffentlicht seit (einschließlich, UTC)"],
+  catalog_undated:["Include unknown dates","Auch unbekannte Datumswerte anzeigen"],
+  catalog_note:["One row per CVE from imported CSAF advisories and current Linux feeds. Vulnerability release/disclosure dates take precedence; if absent, the earliest known advisory publication is explicitly marked as a fallback. Undated CVEs are shown without a date filter or if selected. This is not a complete worldwide CVE registry.","Eine Zeile pro CVE aus importierten CSAF-Meldungen und aktuellen Linux-Feeds. Das Veröffentlichungs-/Disclosure-Datum der Schwachstelle hat Vorrang; andernfalls wird die früheste bekannte Herstellerveröffentlichung ausdrücklich als Ersatzwert gekennzeichnet. CVEs ohne Datum erscheinen ohne Datumsfilter oder bei entsprechender Auswahl. Dies ist kein vollständiges weltweites CVE-Register."],
+  catalog_title:["Title / description","Titel / Beschreibung"],
+  catalog_date:["Publication date","Veröffentlichungsdatum"],
+  catalog_date_kind:["Date source","Datumsquelle"],
+  catalog_date_release:["Vulnerability release","Schwachstellenveröffentlichung"],
+  catalog_date_advisory:["Advisory publication (fallback)","Herstellermeldung (Ersatzdatum)"],
+  catalog_date_unknown:["Unknown","Unbekannt"],
+  catalog_sources:["Sources","Quellen"],
+  catalog_rules:["Linux rules","Linux-Regeln"],
+  catalog_release:["Vulnerability release date","Veröffentlichung der Schwachstelle"],
+  catalog_advisory_date:["Earliest known advisory date","Früheste bekannte Herstellermeldung"],
+  catalog_total:["Matching CVEs","Passende CVEs"],
+  catalog_total_unknown:["No results on this page","Keine Ergebnisse auf dieser Seite"],
+  catalog_clear:["Clear filters","Filter zurücksetzen"],
+  catalog_official:["Open official CVE record","Offiziellen CVE-Eintrag öffnen"],
+  catalog_revision_limit:["Up to 100 imported CSAF revisions are shown; the count above refers to distinct advisories.","Bis zu 100 importierte CSAF-Revisionen werden angezeigt; die Anzahl oben bezeichnet unterschiedliche Meldungen."]
+});

@@ -1,5 +1,7 @@
 """Versioned JSON API. Bind to loopback behind an HTTPS reverse proxy."""
 from contextlib import asynccontextmanager
+from datetime import date
+from .cve_catalog import list_cves
 from threading import BoundedSemaphore
 from . import ssh_password
 from pathlib import Path
@@ -393,6 +395,13 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         if report is None:
             raise HTTPException(404,"No repository observation")
         return report
+
+    @router.get("/cves")
+    def cve_catalog(since:date|None=None,cve:str|None=None,include_undated:bool=False,
+                    limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
+        if cve is not None and not CVE.fullmatch(cve):
+            raise ValueError("Invalid CVE")
+        return list_cves(engine,since=since,cve=cve,include_undated=include_undated,limit=limit,offset=offset)
 
     @router.get("/cves/{cve}/advisories")
     def advisories(cve:str,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):

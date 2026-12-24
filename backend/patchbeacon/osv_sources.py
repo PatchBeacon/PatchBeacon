@@ -117,6 +117,7 @@ def record_rules(record, distro):
                             source="https://osv.dev/vulnerability/" + quote(identifier, safe=""),
                             variant=variant, release_scope=release_kind, scope_key=scope_key)
                 yield SourceRule(rule, {"advisory_id": identifier, "modified": record.get("modified"),
+                                        "published": record.get("published"), "summary": record.get("summary"),
                                         "affected": affected, "cve_association": "direct" if cve in direct else "related",
                                         "ecosystem": ecosystem})
 

@@ -121,6 +121,65 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
         self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
 
+    def test_cve_catalog_dates_deduplication_and_permissions(self):
+        import json
+        from hashlib import sha256
+        from sqlalchemy.orm import Session
+        from patchbeacon.persistence import store_document
+        from test_normalization import example
+        cve="CVE-2099-1234567"
+        fallback="CVE-2099-1234568"
+        undated="CVE-2099-1234569"
+        provider="https://example.org/"+self.name
+        source=self.name+"-feed"
+        try:
+            with Session(self.engine) as session,session.begin():
+                for revision in ("1","2"):
+                    doc=example(revision=revision,tracking_id=self.name)
+                    doc["vulnerabilities"][0].update(cve=cve,release_date="2026-01-03T01:00:00+02:00",title="Test vulnerability")
+                    doc["vulnerabilities"][1].update(cve=fallback)
+                    store_document(session,provider,self.name,provider,json.dumps(doc).encode())
+            with self.engine.begin() as conn:
+                sid=conn.execute(text("INSERT INTO linux_feed_snapshots(source,url,sha256,compressed_payload) VALUES (:s,:u,:h,:p) RETURNING id"),
+                    dict(s=source,u=provider,h=sha256(source.encode()).hexdigest(),p=b"test")).scalar_one()
+                conn.execute(text("INSERT INTO linux_feed_state(source,snapshot_id,checked_at) VALUES (:s,:id,now())"),dict(s=source,id=sid))
+                for cid in (cve,undated):
+                    conn.execute(text("INSERT INTO linux_package_rules(source,snapshot_id,distribution,release,package,cve,package_kind,rule,details) VALUES (:s,:id,'debian','12','test',:c,'source','{}'::jsonb,'{}'::jsonb)"),dict(s=source,id=sid,c=cid))
+            route=self.base+"/cves"
+            self.assertEqual(self.client.get(route).status_code,401)
+            self.assertEqual(self.client.get(route+"?since=invalid",headers=self.v).status_code,422)
+            data=self.client.get(route,params=dict(cve=cve,since="2026-01-02"),headers=self.v).json()
+            self.assertEqual(data["total"],1)
+            row=data["items"][0]
+            self.assertEqual(row["release_date"],"2026-01-02")
+            self.assertEqual(row["date_kind"],"release")
+            self.assertEqual(row["advisory_count"],1)
+            self.assertEqual(row["rule_count"],1)
+            self.assertEqual(len(row["sources"]),2)
+            self.assertEqual(self.client.get(route,params=dict(cve=cve,since="2026-01-03"),headers=self.v).json()["items"],[])
+            row=self.client.get(route,params=dict(cve=fallback),headers=self.v).json()["items"][0]
+            self.assertEqual(row["date_kind"],"advisory")
+            self.assertEqual(row["advisory_date"],"2026-01-01")
+            self.assertEqual(self.client.get(route,params=dict(cve=undated,since="2026-01-01"),headers=self.v).json()["items"],[])
+            row=self.client.get(route,params=dict(cve=undated,since="2026-01-01",include_undated=True),headers=self.v).json()["items"][0]
+            self.assertEqual(row["date_kind"],"unknown")
+            self.assertIsNone(row["effective_date"])
+            page=self.client.get(route,params=dict(limit=1),headers=self.v).json()
+            self.assertEqual(len(page["items"]),1)
+            self.assertTrue(page["has_more"])
+            self.assertGreaterEqual(page["total"],3)
+            with self.engine.connect() as conn:
+                self.assertIsNone(conn.execute(text("SELECT patchbeacon_feed_date('2026-02-31')")).scalar_one())
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM linux_package_rules WHERE source=:s"),{"s":source})
+                conn.execute(text("DELETE FROM linux_feed_state WHERE source=:s"),{"s":source})
+                conn.execute(text("DELETE FROM linux_feed_snapshots WHERE source=:s"),{"s":source})
+                conn.execute(text("DELETE FROM revision_vulnerabilities WHERE revision_id IN (SELECT r.id FROM advisory_revisions r JOIN advisories a ON a.id=r.advisory_id JOIN providers p ON p.id=a.provider_id WHERE p.metadata_url=:p)"),{"p":provider})
+                conn.execute(text("DELETE FROM advisory_revisions WHERE advisory_id IN (SELECT a.id FROM advisories a JOIN providers p ON p.id=a.provider_id WHERE p.metadata_url=:p)"),{"p":provider})
+                conn.execute(text("DELETE FROM advisories WHERE provider_id IN (SELECT id FROM providers WHERE metadata_url=:p)"),{"p":provider})
+                conn.execute(text("DELETE FROM providers WHERE metadata_url=:p"),{"p":provider})
+
     def test_password_host_create_edit_and_no_secret_disclosure(self):
         from unittest.mock import patch
         from cryptography.fernet import Fernet

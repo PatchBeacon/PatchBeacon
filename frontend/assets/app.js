@@ -2,7 +2,7 @@ import {$,state,t,el,button,api,query,segment,pill,table,panel,technical,kv,fiel
   formBox,showModal,closeModal,pager,notify,date,number,dash,refreshLanguage,storePreference,setExpiryHandler} from "./ui.js";
 import {repositoryTemplate,notificationTemplate} from "./templates.js";
 
-const NAV=[["dashboard","◈"],["hosts","▣"],["findings","◇"],["repositories","▤"],["notifications","◉"],
+const NAV=[["dashboard","◈"],["hosts","▣"],["catalog","◉"],["findings","◇"],["repositories","▤"],["notifications","◉"],
   ["users","♙",true],["audit","≡",true],["account","⚙"]];
 const LIMIT=50;
 const admin=()=>state.user?.role==="admin";
@@ -48,7 +48,7 @@ async function render(){
   $("view").replaceChildren(target);$("view").setAttribute("aria-busy","true");
   try{
     const page=state.page,params={...state.params};
-    const output=await ({dashboard,hosts,host:hostDetail,findings,repositories,notifications,users,audit,account}[page]||dashboard)(params);
+    const output=await ({dashboard,hosts,host:hostDetail,catalog,findings,repositories,notifications,users,audit,account}[page]||dashboard)(params);
     if(gen===state.generation&&state.token)target.replaceChildren(output);
   }catch(e){if(gen===state.generation&&state.token)target.replaceChildren(el("p",{class:"notice error",role:"alert"},e.message));}
   finally{if(gen===state.generation)$("view").setAttribute("aria-busy","false");}
@@ -219,6 +219,37 @@ async function findingDetail(row){
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
     panel("timeline",table(["time","status","detail"],timeline.observations.map(o=>[date(o.assessed_at),
       pill(o.observation),technical(o.findings)])))));
+}
+async function catalog(params){
+  const offset=params.offset||0, since=params.since||"", cve=params.cve||"";
+  const result=await api(query("/cves",{since,cve,include_undated:Boolean(params.include_undated),limit:LIMIT,offset}));
+  const filters=formBox([
+    field("since","catalog_since",since,{type:"date"}),
+    field("cve","cve_filter",cve,{maxlength:40}),
+    field("include_undated","catalog_undated",Boolean(params.include_undated),{type:"checkbox"})
+  ],async f=>go("catalog",{since:val(f,"since"),cve:val(f,"cve").trim().toUpperCase(),include_undated:checked(f,"include_undated"),offset:0}),"catalog_note","filter");
+  const content=panel(null,filters,el("div",{class:"toolbar"},button("catalog_clear",()=>go("catalog",{})),
+    el("span",{class:"muted"},result.total==null?t("catalog_total_unknown"):t("catalog_total")+": "+number(result.total))),
+    table(["cve","catalog_title","catalog_date","catalog_date_kind","catalog_sources","advisories","catalog_rules","detail"],
+      result.items.map(r=>[link(r.cve,()=>catalogDetail(r)),dash(r.title),dash(r.effective_date),t("catalog_date_"+r.date_kind),
+        r.sources.join(", "),number(r.advisory_count),number(r.rule_count),button("detail",()=>catalogDetail(r))])));
+  content.append(el("div",{class:"pager"},el("span",{class:"muted"},t("page")+" "+(Math.floor(offset/LIMIT)+1)),
+    button("previous",()=>go("catalog",{...params,offset:Math.max(0,offset-LIMIT)}),"secondary",offset===0),
+    button("next",()=>go("catalog",{...params,offset:offset+LIMIT}),"secondary",!result.has_more)));
+  return content;
+}
+async function catalogDetail(row){
+  const session=state.token;
+  const advisories=await api("/cves/"+segment(row.cve)+"/advisories?limit=100");
+  if(session!==state.token)return;
+  showModal(row.cve,el("div",{},kv([["catalog_title",dash(row.title)],["catalog_release",dash(row.release_date)],
+    ["catalog_advisory_date",dash(row.advisory_date)],["catalog_sources",row.sources.join(", ")],
+    ["catalog_rules",number(row.rule_count)],["advisories",number(row.advisory_count)]]),
+    el("p",{class:"form-hint"},t("catalog_note")),
+    el("p",{},el("a",{href:"https://www.cve.org/CVERecord?id="+encodeURIComponent(row.cve),target:"_blank",rel:"noopener noreferrer"},t("catalog_official"))),
+    panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
+    el("p",{class:"muted"},t("catalog_revision_limit")),
+    button("findings",()=>go("findings",{cve:row.cve}))));
 }
 async function findings(params){
   const offset=params.offset||0,rows=await api(query("/findings",{limit:LIMIT,offset,cve:params.cve,status:params.status,host_key:params.host_key}));
