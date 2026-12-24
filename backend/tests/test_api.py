@@ -155,6 +155,10 @@ class APITests(unittest.TestCase):
             self.assertEqual(row["date_kind"],"release")
             self.assertEqual(row["advisory_count"],1)
             self.assertEqual(row["rule_count"],1)
+            self.assertEqual(self.client.get(route+"/"+cve+"/links").status_code,401)
+            links=self.client.get(route+"/"+cve+"/links",headers=self.v).json()
+            self.assertTrue(any(x["url"]=="https://security-tracker.debian.org/tracker/"+cve for x in links))
+            self.assertTrue(any(x["kind"]=="advisory" for x in links))
             self.assertEqual(len(row["sources"]),2)
             self.assertEqual(self.client.get(route,params=dict(cve=cve,since="2026-01-03"),headers=self.v).json()["items"],[])
             row=self.client.get(route,params=dict(cve=fallback),headers=self.v).json()["items"][0]

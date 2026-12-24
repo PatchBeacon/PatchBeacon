@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from datetime import date
 from .cve_catalog import list_cves
+from .cve_links import links_for_cve
 from threading import BoundedSemaphore
 from . import ssh_password
 from pathlib import Path
@@ -402,6 +403,10 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         if cve is not None and not CVE.fullmatch(cve):
             raise ValueError("Invalid CVE")
         return list_cves(engine,since=since,cve=cve,include_undated=include_undated,limit=limit,offset=offset)
+
+    @router.get("/cves/{cve}/links")
+    def cve_links(cve:str,p=Depends(principal)):
+        return links_for_cve(engine,cve)
 
     @router.get("/cves/{cve}/advisories")
     def advisories(cve:str,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
