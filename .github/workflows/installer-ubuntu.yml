@@ -47,8 +47,17 @@ jobs:
           else
             touch /tmp/patchbeacon-existing-pg16
           fi
+      - name: Provision an unused local service identity before installation
+        run: |
+          sudo groupadd --system patchbeacon
+          sudo useradd --system --gid patchbeacon --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin patchbeacon
+          id patchbeacon > /tmp/patchbeacon-service-id
       - name: Install using native Ubuntu packages and systemd
-        run: sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import
+        run: |
+          # Explicit adoption must not modify the existing account.
+          sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import --reuse-service-account
+          id patchbeacon | diff -u /tmp/patchbeacon-service-id -
+          sudo passwd -S patchbeacon | awk '$2=="L"{ok=1} END{exit !ok}'
       - name: Verify PostgreSQL 16 clusters preserved
         if: matrix.release == '24.04'
         run: |
