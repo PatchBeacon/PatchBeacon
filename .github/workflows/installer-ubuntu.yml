@@ -74,21 +74,22 @@ jobs:
           pg_lsclusters --no-header | awk '$1==16 {print $1,$2,$3}' > /tmp/patchbeacon-after-pg16
           diff -u /tmp/patchbeacon-existing-pg16 /tmp/patchbeacon-after-pg16
           /usr/lib/postgresql/18/bin/psql --version
-      - name: Verify wildcard listener and HTTPS from a separate network namespace
+      - name: Verify wildcard listener and HTTP from a separate network namespace
         run: |
-          sudo ss -H -ltn 'sport = :8443' | grep -F '0.0.0.0:8443'
+          sudo ss -H -ltn 'sport = :8080' | grep -F '0.0.0.0:8080'
+          if sudo grep -Eq "^SSL(Engine|CertificateFile)|^LoadModule ssl_module" /etc/patchbeacon/apache.conf; then exit 1; fi
+          sudo test ! -e /etc/patchbeacon/tls
           sudo ss -H -ltn 'sport = :8765' | grep -F '127.0.0.1:8765'
-          cert=$(sudo awk '/^SSLCertificateFile / {gsub(/"/,"",$2);print $2}' /etc/patchbeacon/apache.conf)
-          sudo ip netns exec pb-client curl --noproxy '*' --cacert "$cert" -fsS --max-time 10 https://192.168.253.1:8443/api/v1/health
+          sudo ip netns exec pb-client curl --noproxy '*' -fsS --max-time 10 http://192.168.253.1:8080/api/v1/health
       - name: Verify default account and mandatory password change
         shell: bash
         run: |
           sudo python3 - <<'PY'
-          import json, ssl, urllib.request, urllib.error, secrets
+          import json, urllib.request, urllib.error, secrets
           from pathlib import Path
-          ctx=ssl.create_default_context(cafile=next(line.split('"')[1] for line in Path("/etc/patchbeacon/apache.conf").read_text().splitlines() if line.startswith("SSLCertificateFile ")))
-          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx))
-          base="https://localhost:8443/api/v1"
+
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          base="http://127.0.0.1:8080/api/v1"
           def call(path, body=None, token=None, status=200):
               headers={"Content-Type":"application/json"}
               if token: headers["Authorization"]="Bearer "+token
@@ -121,21 +122,21 @@ jobs:
         run: |
           sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import --allow-cidr 192.0.2.0/24
           sudo python3 - <<'PY'
-          import json, ssl, urllib.request, urllib.error
+          import json, urllib.request, urllib.error
           from pathlib import Path
           p=Path("/run/patchbeacon-ci-password")
           try:
-              ctx=ssl.create_default_context(cafile=next(line.split('"')[1] for line in Path("/etc/patchbeacon/apache.conf").read_text().splitlines() if line.startswith("SSLCertificateFile ")))
-              req=urllib.request.Request("https://localhost:8443/api/v1/auth/login",
+
+              req=urllib.request.Request("http://127.0.0.1:8080/api/v1/auth/login",
                   data=json.dumps(dict(username="Admin",password=p.read_text())).encode(),
                   headers={"Content-Type":"application/json"})
-              with urllib.request.urlopen(req,context=ctx,timeout=10) as r:
+              with urllib.request.urlopen(req,timeout=10) as r:
                   assert not json.load(r)["must_change_password"]
               req=urllib.request.Request(req.full_url,
                   data=json.dumps(dict(username="Admin",password="Administrator")).encode(),
                   headers={"Content-Type":"application/json"})
               try:
-                  urllib.request.urlopen(req,context=ctx,timeout=10)
+                  urllib.request.urlopen(req,timeout=10)
                   raise AssertionError("Default password was restored")
               except urllib.error.HTTPError as e:
                   assert e.code==401
@@ -143,11 +144,20 @@ jobs:
           finally:
               p.unlink(missing_ok=True)
           PY
-          cert=$(sudo awk '/^SSLCertificateFile / {gsub(/"/,"",$2);print $2}' /etc/patchbeacon/apache.conf)
-          status=$(sudo ip netns exec pb-client curl --noproxy '*' --cacert "$cert" -sS -o /dev/null -w '%{http_code}' --max-time 10 https://192.168.253.1:8443/api/v1/health)
+          status=$(sudo ip netns exec pb-client curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 10 http://192.168.253.1:8080/api/v1/health)
           test "$status" = 403
           sudo systemctl is-active patchbeacon-api.service patchbeacon-web.service
           sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
+      - name: Verify explicit manual TLS setup
+        run: |
+          sudo install -d -m 0700 /etc/patchbeacon/tls
+          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.168.253.1 -keyout /etc/patchbeacon/tls/ci.key -out /etc/patchbeacon/tls/ci.crt
+          sudo install -m 0644 /etc/patchbeacon/tls/ci.crt /usr/local/share/ca-certificates/patchbeacon-ci.crt
+          sudo update-ca-certificates
+          sudo bash "$INSTALLER" --revision "$GITHUB_SHA" --no-initial-import --server-name localhost --tls-cert /etc/patchbeacon/tls/ci.crt --tls-key /etc/patchbeacon/tls/ci.key
+          curl --noproxy '*' -fsS --resolve localhost:8443:127.0.0.1 https://localhost:8443/api/v1/health
+          sudo ip netns exec pb-client curl --noproxy '*' -fsS https://192.168.253.1:8443/api/v1/health
+          sudo ss -H -ltn 'sport = :8443' | grep -F '0.0.0.0:8443'
       - name: Diagnostic service state on failure
         if: failure()
         run: |
