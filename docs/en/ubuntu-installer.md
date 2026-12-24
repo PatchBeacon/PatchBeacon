@@ -24,24 +24,33 @@ sudo bash install-ubuntu-26.04.sh
 
 If curl is absent, install it with sudo apt install curl first, or download the script using a browser. The installer fetches main from the official repository on a fresh install and verifies the checked-out commit. Use --revision SHA to pin a specific reviewed commit (40 or 64 lowercase hex characters). Re-running keeps the existing checkout; release upgrades follow the manual guide.
 
-The installer provisions the patchbeacon non-login service user, PostgreSQL database and role, a venv, configuration directories, a pre-migration database backup, Alembic schema, Apache frontend and systemd services/timers. It checks HTTPS and the API health endpoint before enabling timers. Initial CSAF and Linux feed imports are requested asynchronously; data availability depends on the providers. Use --no-initial-import to skip explicitly starting imports; timers are still enabled.
+The installer provisions the patchbeacon non-login service user, PostgreSQL database and role, a venv, configuration directories, a pre-migration database backup, Alembic schema, Apache frontend and systemd services/timers. It checks the web server and API proxy before enabling timers. Initial CSAF and Linux feed imports are requested asynchronously; data availability depends on the providers. Use --no-initial-import to skip explicitly starting imports; timers are still enabled.
 
 ## First sign-in and network access
 
-By default, Apache listens on all IPv4 interfaces (0.0.0.0:8443). The API remains bound to 127.0.0.1:8765. The installer discovers directly attached RFC1918 private IPv4 networks and authorizes those networks and local requests in Apache. It prints the preferred private address as the URL; the generated certificate covers the detected private IPv4 addresses and localhost. LAN access is available even before the initial password change: install only on a trusted LAN, change the publicly known default password immediately, and never forward this listener from the internet.
+By default, Apache listens via HTTP on all IPv4 interfaces (0.0.0.0:8080). The API remains bound to 127.0.0.1:8765. The installer discovers directly attached RFC1918 private IPv4 networks and authorizes those networks and local requests in Apache. It prints the preferred private address as the URL. No TLS certificate is automatically generated or enabled.
 
-Open the printed HTTPS URL (for example https://192.168.2.200:8443/) and sign in as Admin with the initial password Administrator (case-sensitive). Independently verify the printed SHA-256 certificate fingerprint before trusting it. Password replacement remains mandatory before other protected API operations. Existing accounts and passwords are preserved.
+Open the printed HTTP URL (for example http://192.168.2.200:8080/) and sign in as Admin with the initial password Administrator (case-sensitive). Password replacement remains mandatory before other protected API operations. Existing accounts and passwords are preserved.
 
-## Optional network settings
+**Security:** HTTP transmits credentials and session tokens without encryption. Use only a trusted, isolated management network; do not forward this listener from the internet. Configure TLS manually before production use. Change the publicly known default password immediately.
+
+## Optional network settings and TLS
 
 - `--local-only`: loopback-only access via an SSH tunnel.
 - `--bind-address IPv4`: optionally bind one assigned private IPv4 address and loopback instead.
 - `--allow-cidr IPv4/CIDR`: replace detected networks with explicitly authorized management subnets; repeatable. While the initial password is pending, only subnets of directly attached private networks are permitted.
-- `--server-name NAME`: specify the DNS name or IPv4 address used for the certificate and URL.
-- `--tls-cert FILE --tls-key FILE`: provide a matching TLS certificate trusted by the server system CA store.
-- `--port PORT`: dedicated HTTPS port, default 8443.
+- `--server-name NAME`: specify the DNS name or IPv4 address used for the server name and URL.
+- `--port PORT`: dedicated web port, default HTTP 8080 or HTTPS 8443. Port 80 can be explicitly selected if free; other Apache sites are not stopped.
+- `--tls-cert FILE --tls-key FILE`: explicitly enable HTTPS. Provision a matching certificate and key yourself; the server must trust the certificate chain and its name must match the server name. Repeat these options on subsequent installer runs to retain TLS.
 
-The firewall is not modified automatically. If UFW is active, an administrator can explicitly authorize their subnet, for example `sudo ufw allow from 192.168.2.0/24 to any port 8443 proto tcp`. The dedicated Apache instance does not modify other sites. Re-running the installer updates the listener, ACL and generated certificate for current addresses without deleting data or resetting passwords. Old certificates are preserved; the active certificate path is in /etc/patchbeacon/apache.conf. Rerun after DHCP address changes to refresh SANs and ACLs. IPv6 access is not enabled by this configuration.
+Example for optional TLS with administrator-provisioned certificates:
+
+```bash
+sudo bash install-ubuntu-26.04.sh --server-name patchbeacon.example.org \
+  --tls-cert /etc/ssl/certs/patchbeacon.crt --tls-key /etc/ssl/private/patchbeacon.key
+```
+
+The firewall is not modified automatically. If UFW is active, an administrator can explicitly authorize their subnet, for example `sudo ufw allow from 192.168.2.0/24 to any port 8080 proto tcp`. The dedicated Apache instance does not modify other sites. Re-running the installer updates the listener and ACL for current addresses without deleting data or resetting passwords. Old certificates are untouched. The active configuration is in /etc/patchbeacon/apache.conf. The local HTTP/HTTPS health check tests loopback and the API proxy first; an additional LAN-address probe reports network failures separately without rolling back a working local service. Rerun after DHCP address changes to refresh ACLs and the displayed URL. IPv6 access is not enabled by this configuration.
 
 ## Paths and operation
 
@@ -53,7 +62,7 @@ The firewall is not modified automatically. If UFW is active, an administrator c
 | /etc/patchbeacon/trusted-keys | Repository trust keys |
 | /etc/patchbeacon/secrets | Local notification/repository secrets |
 | /var/www/patchbeacon | Static frontend only |
-| /etc/patchbeacon/apache.conf | Dedicated HTTPS configuration |
+| /etc/patchbeacon/apache.conf | Dedicated web server configuration |
 | /var/backups/patchbeacon | Root-only pre-migration database dumps |
 
 ```bash
