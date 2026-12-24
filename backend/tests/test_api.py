@@ -121,6 +121,44 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
         self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
 
+    def test_password_host_create_edit_and_no_secret_disclosure(self):
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        from patchbeacon import ssh_password
+        from patchbeacon.managed_hosts import HostConfig
+        key=Path(self.root.name)/"credential-key"
+        key.write_bytes(Fernet.generate_key())
+        key.chmod(0o600)
+        body=dict(hostname="lab.example",username="monitor",auth_method="password",
+            host_fingerprint="SHA256:"+"A"*43,ssh_password="test-ssh-secret",cache_only=True)
+        route=self.base+"/hosts/"+self.host
+        with patch.object(ssh_password,"KEY_PATH",key):
+            self.assertEqual(self.client.post(route,headers=self.v,json=body).status_code,403)
+            self.assertEqual(self.client.post(route,headers=self.a,json=body).status_code,201)
+            config=self.client.get(route+"/config",headers=self.a).json()
+            self.assertEqual(config["auth_method"],"password")
+            self.assertNotIn("ssh_password",config)
+            self.assertNotIn("password_ciphertext",config)
+            self.assertIsNone(config["identity_file"])
+            with self.engine.connect() as conn:
+                row=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:h"),{"h":self.host}).mappings().one()
+            original=row["password_ciphertext"]
+            self.assertNotIn(body["ssh_password"],original)
+            host=HostConfig(**{k:row[k] for k in HostConfig.__dataclass_fields__})
+            self.assertEqual(host.target().password,body["ssh_password"])
+            self.assertNotIn(body["ssh_password"],repr(host.target()))
+            del body["ssh_password"]
+            body["interval_minutes"]=60
+            self.assertEqual(self.client.put(route,headers=self.a,json=body).status_code,200)
+            body["hostname"]="other.example"
+            self.assertEqual(self.client.put(route,headers=self.a,json=body).status_code,400)
+            with self.engine.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT password_ciphertext FROM managed_hosts WHERE host_key=:h"),{"h":self.host}).scalar_one(),original)
+            key_body=dict(hostname="lab.example",username="monitor",identity_file="key",known_hosts="known")
+            self.assertEqual(self.client.put(route,headers=self.a,json=key_body).status_code,200)
+            with self.engine.connect() as conn:
+                self.assertIsNone(conn.execute(text("SELECT password_ciphertext FROM managed_hosts WHERE host_key=:h"),{"h":self.host}).scalar_one())
+
     def test_initial_password_requires_replacement(self):
         with self.engine.begin() as conn:
             conn.execute(text("UPDATE api_users SET must_change_password=true WHERE username=:u"),{"u":self.admin})
