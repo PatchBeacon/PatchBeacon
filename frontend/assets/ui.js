@@ -52,8 +52,9 @@ export function notify(message,kind="") {
   const n=$("notice"); n.className=message?"notice "+kind:""; n.textContent=message||"";
 }
 export class ApiError extends Error {
-  constructor(status) {
-    const key={400:"error_invalid",401:"error_auth",403:"error_forbidden",404:"error_missing",409:"error_conflict",413:"error_invalid",422:"error_invalid",429:"error_limit"}[status]||"error_generic";
+  constructor(status,code) {
+    const passwordCodes=["password_length","password_default","password_unchanged","password_invalid"];
+    const key=passwordCodes.includes(code)&&[400,422].includes(status)?code:{400:"error_invalid",401:"error_auth",403:"error_forbidden",404:"error_missing",409:"error_conflict",413:"error_invalid",422:"error_invalid",429:"error_limit"}[status]||"error_generic";
     super(t(key)+" ("+status+")"); this.status=status;
   }
 }
@@ -70,7 +71,11 @@ export async function api(path,{method="GET",body,anonymous=false}={}) {
   catch { throw new Error(t("error_network")); }
   if (!response.ok) {
     if (response.status===401&&!anonymous&&token&&state.token===token) onExpired();
-    throw new ApiError(response.status);
+    let code;
+    if ([400,422].includes(response.status)) {
+      try { code=(await response.json()).code; } catch { /* use generic error */ }
+    }
+    throw new ApiError(response.status,code);
   }
   try { return await response.json(); } catch { throw new Error(t("error_generic")); }
 }
