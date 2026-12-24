@@ -309,8 +309,15 @@ async function audit(params){
 async function account(){
   return panel("account",state.user.must_change_password?el("p",{class:"notice warning"},t("initial_password")):null,kv([["username",state.user.username],["role",t(state.user.role)]]),
     formBox([field("old_password","old_password","",{type:"password",required:true,autocomplete:"current-password",maxlength:256}),
-      field("new_password","new_password","",{type:"password",required:true,minlength:12,maxlength:256,autocomplete:"new-password"})],
-      async f=>{await api("/auth/password",{method:"POST",body:{old_password:val(f,"old_password"),new_password:val(f,"new_password")}});
+      field("new_password","new_password","",{type:"password",required:true,minlength:12,maxlength:256,autocomplete:"new-password"}),
+      field("password_confirm","password_confirm","",{type:"password",required:true,minlength:12,maxlength:256,autocomplete:"new-password"})],
+      async f=>{
+        const old=val(f,"old_password"),next=val(f,"new_password");
+        if([...next].length<12||[...next].length>256)throw new Error(t("password_length"));
+        if(next==="Administrator")throw new Error(t("password_default"));
+        if(next===old)throw new Error(t("password_unchanged"));
+        if(next!==val(f,"password_confirm"))throw new Error(t("password_mismatch"));
+        await api("/auth/password",{method:"POST",body:{old_password:old,new_password:next}});
         f.reset();signedOut(t("password_changed"));},"password_hint","change_password"));
 }
 $("login-form").addEventListener("submit",async e=>{
