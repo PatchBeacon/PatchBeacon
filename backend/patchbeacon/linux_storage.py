@@ -117,7 +117,7 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
             sid = conn.execute(text("""
                 INSERT INTO linux_feed_snapshots (source, url, sha256, compressed_payload)
                 VALUES (:source, :url, :digest, :payload)
-                ON CONFLICT (source, sha256) DO UPDATE SET url=EXCLUDED.url
+                ON CONFLICT (source, sha256) DO UPDATE SET sha256=EXCLUDED.sha256
                 RETURNING id
             """), dict(source=name, url=url, digest=digest,
                        payload=gzip.compress(response.content, compresslevel=1 if archive else 3))).scalar_one()

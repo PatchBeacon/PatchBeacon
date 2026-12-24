@@ -1,0 +1,40 @@
+name: Live Ubuntu OSV archive smoke test
+
+on:
+  push:
+    paths:
+      - 'backend/patchbeacon/osv_sources.py'
+      - 'backend/tests/live_ubuntu_osv.py'
+      - '.github/workflows/live-ubuntu-osv.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        shell: bash
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install backend
+        working-directory: backend
+        run: python -m pip install .
+      - name: Validate real Ubuntu OSV archive and release coverage
+        working-directory: backend
+        run: python tests/live_ubuntu_osv.py
