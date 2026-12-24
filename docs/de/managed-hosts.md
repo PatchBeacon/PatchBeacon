@@ -4,6 +4,12 @@
 
 Voraussetzung sind Migration 0012 und das aktuelle Backend. Host-IDs sind stabile logische Identitäten. Für einen anderen Rechner eine neue ID verwenden; eine ausdrückliche Konfigurationsänderung behält die Historie.
 
+## SSH-Passwort als Alternative
+
+Ab Migration 0014 kann im Webfrontend pro Host zwischen SSH-Schlüssel und Passwort gewählt werden. Bei Passwortanmeldung sind keine Schlüsseldatei und keine known_hosts-Datei erforderlich. Stattdessen den SHA256-Fingerabdruck des SSH-Hostschlüssels unabhängig verifizieren (z. B. auf dem Zielserver `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Die Abruffunktion liefert nur eine ungeprüfte Beobachtung; erst nach unabhängigem Vergleich in das Fingerabdruckfeld übertragen. Bei Abweichung wird vor jeder Passwortübermittlung abgebrochen. Der Zielserver muss SSH-Passwortanmeldung für das nicht privilegierte Konto erlauben. Keyboard-interactive/MFA wird nicht unterstützt.
+
+Das SSH-Passwort wird mit Fernet authentifiziert verschlüsselt in PostgreSQL gespeichert. Den Installationsschlüssel `/etc/patchbeacon/secrets/ssh-password.key` getrennt von Datenbank-Dumps sichern; Verlust macht gespeicherte Passwörter unbrauchbar. Der Installer erzeugt ihn nur, wenn noch keine verschlüsselten Passwörter existieren. Bei manueller Installation als root einmalig mit `umask 077; python3 -c 'import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'` erzeugen und sicher als root:patchbeacon, Modus 0640 ablegen (bestehende Datei niemals überschreiben). Passwort und Schlüssel werden nicht über die API zurückgegeben. Beim Bearbeiten eines Passwort-Hosts kann das Passwort bei unverändertem Hostnamen, Port, Benutzer und Fingerabdruck leer bleiben; sonst ist die erneute Eingabe erforderlich. HTTP überträgt Web-Zugangsdaten unverschlüsselt; für produktive Passwortverwaltung HTTPS einrichten. Die CLI unterstützt weiterhin die Schlüsselanmeldung.
+
 ## Host registrieren
 
 Auf dem Zielsystem einen eigenen SSH-Benutzer ohne Root-Rechte anlegen, nur die für Paketabfragen nötigen Leserechte gewähren und den öffentlichen Schlüssel des Collectors in authorized_keys hinterlegen. Den SSH-Host-Key unabhängig prüfen, bevor er in known_hosts eingetragen wird. Kein Root-Konto, keine Passwortanmeldung, kein Agent-Forwarding und keine automatische Host-Key-Akzeptanz.

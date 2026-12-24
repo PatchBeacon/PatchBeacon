@@ -1021,3 +1021,16 @@ Object.assign(strings, {
   password_confirm:["Confirm new password","Neues Passwort bestätigen"],
   password_mismatch:["The new passwords do not match.","Die neuen Passwörter stimmen nicht überein."]
 });
+
+Object.assign(strings, {
+  ssh_auth_method:["SSH authentication","SSH-Anmeldung"],
+  ssh_key_auth:["SSH key","SSH-Schlüssel"],
+  ssh_password_auth:["Password","Passwort"],
+  ssh_password:["SSH password","SSH-Passwort"],
+  ssh_fingerprint:["Verified host fingerprint (SHA256)","Verifizierter Host-Fingerabdruck (SHA256)"],
+  ssh_probe:["Read host fingerprint","Host-Fingerabdruck abrufen"],
+  ssh_observed:["Unverified observation:","Ungeprüfter Fingerabdruck:"],
+  ssh_fingerprint_hint:["Compare the observed fingerprint independently with the target server (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub), then enter the verified SHA256 value. Never trust an unverified result.","Vergleiche den Fingerabdruck unabhängig mit dem Zielserver (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) und übertrage dann den verifizierten SHA256-Wert. Ungeprüfte Werte niemals übernehmen."],
+  ssh_password_hint:["Passwords are encrypted at rest. Leave empty on edit to keep the current password for the same endpoint. HTTP transmits credentials unencrypted; use HTTPS in production.","Passwörter werden verschlüsselt gespeichert. Beim Bearbeiten leer lassen, um das Passwort für denselben Zielserver zu behalten. HTTP überträgt Zugangsdaten unverschlüsselt; produktiv HTTPS verwenden."],
+  ssh_password_required:["Enter the SSH password for this host.","Gib das SSH-Passwort für diesen Host ein."]
+});

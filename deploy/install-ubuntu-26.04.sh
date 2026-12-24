@@ -261,6 +261,21 @@ fi
 runuser -u patchbeacon -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/postgresql -p "$DBPORT" -d patchbeacon -Atc 'SELECT current_user' | grep -qx patchbeacon ||
     die "Local peer connection failed. Review PostgreSQL authentication manually."
 
+# Root-owned encryption key, separate from database backups.
+credential_key=$CONF/secrets/ssh-password.key
+if [[ ! -e $credential_key && ! -L $credential_key ]]; then
+    has_column=$(sql -d patchbeacon -Atc "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='managed_hosts' AND column_name='password_ciphertext')")
+    if [[ $has_column == t ]]; then
+        [[ $(sql -d patchbeacon -Atc "SELECT EXISTS(SELECT 1 FROM managed_hosts WHERE password_ciphertext IS NOT NULL)") == f ]] ||
+            die "SSH password encryption key missing; restore its backup before continuing."
+    fi
+    tmp_key=$(mktemp "$CONF/secrets/.ssh-password.XXXXXXXX")
+    python3 -c 'import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())' >"$tmp_key"
+    chown root:patchbeacon "$tmp_key"; chmod 0640 "$tmp_key"
+    mv -T "$tmp_key" "$credential_key"
+fi
+[[ -f $credential_key && ! -L $credential_key && $(stat -c '%u:%G:%a' "$credential_key") == 0:patchbeacon:640 ]] ||
+    die "Unsafe SSH password encryption key; expected root:patchbeacon mode 0640."
 log "Installing application source and Python virtual environment"
 if [[ ! -d $APP/.git ]]; then
     [[ ! -e $APP ]] || die "Incomplete checkout; inspect $APP manually."

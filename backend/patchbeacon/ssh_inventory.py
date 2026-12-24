@@ -1,5 +1,5 @@
 """Agentless, non-interactive inventory via OpenSSH; no remote installation."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import shlex
@@ -11,9 +11,11 @@ from .linux_inventory import COMMANDS, Distribution, Package, detect_distributio
 class SSHTarget:
     hostname: str
     username: str
-    known_hosts: Path
-    identity_file: Path
+    known_hosts: Path | None
+    identity_file: Path | None
     port: int = 22
+    password: str | None = field(default=None,repr=False)
+    host_fingerprint: str | None = None
 
 @dataclass(frozen=True)
 class Inventory:
@@ -30,7 +32,10 @@ def run(target: SSHTarget, command: tuple[str, ...]) -> str:
         raise ValueError("Invalid SSH username")
     if not 1 <= target.port <= 65535:
         raise ValueError("Invalid SSH port")
-    if not target.known_hosts.is_file() or not target.identity_file.is_file():
+    if target.password is not None:
+        from .ssh_password import run_password
+        return run_password(target,command)
+    if target.known_hosts is None or target.identity_file is None or not target.known_hosts.is_file() or not target.identity_file.is_file():
         raise ValueError("Explicit SSH key and known_hosts file required")
     if not target.known_hosts.is_absolute() or not target.identity_file.is_absolute():
         raise ValueError("SSH credential paths must be absolute")

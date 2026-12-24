@@ -1,5 +1,7 @@
 """Versioned JSON API. Bind to loopback behind an HTTPS reverse proxy."""
 from contextlib import asynccontextmanager
+from threading import BoundedSemaphore
+from . import ssh_password
 from pathlib import Path
 from typing import Literal
 import re
@@ -49,8 +51,11 @@ class UserUpdate(StrictModel):
 class HostInput(StrictModel):
     hostname:str=Field(min_length=1,max_length=253)
     username:str=Field(min_length=1,max_length=64)
-    identity_file:str=Field(min_length=1,max_length=128)
-    known_hosts:str=Field(min_length=1,max_length=128)
+    identity_file:str|None=Field(default=None,min_length=1,max_length=128)
+    known_hosts:str|None=Field(default=None,min_length=1,max_length=128)
+    auth_method:Literal["key","password"]="key"
+    ssh_password:SecretStr|None=Field(default=None,min_length=1,max_length=1024)
+    host_fingerprint:str|None=Field(default=None,max_length=50)
     port:int=Field(default=22,ge=1,le=65535)
     interval_minutes:int=Field(default=30,ge=5,le=10080)
     cache_only:bool=False
@@ -58,6 +63,10 @@ class HostInput(StrictModel):
     verify_installed:int|None=Field(default=None,ge=1,le=1000)
     upstream_release:str|None=Field(default=None,max_length=32)
     scan_timeout_seconds:int|None=Field(default=None,ge=30,le=3600)
+
+class HostKeyProbe(StrictModel):
+    hostname:str=Field(min_length=1,max_length=253)
+    port:int=Field(default=22,ge=1,le=65535)
 
 class HostState(StrictModel):
     enabled:bool
@@ -171,9 +180,21 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 raise HTTPException(404,"Unknown managed host")
 
     def host_config(key,body):
-        values=body.model_dump()
-        for field in ("identity_file","known_hosts"):
-            values[field]=approved_file(ssh_root,values[field])
+        values=body.model_dump(exclude={"ssh_password"})
+        if body.auth_method=="key":
+            if body.ssh_password is not None or body.host_fingerprint is not None:
+                raise ValueError("Unexpected password credentials")
+            for field in ("identity_file","known_hosts"):
+                if not values[field]:
+                    raise ValueError("SSH key and known_hosts required")
+                values[field]=approved_file(ssh_root,values[field])
+        else:
+            if body.identity_file is not None or body.known_hosts is not None:
+                raise ValueError("Unexpected key files")
+            ssh_password.validate_fingerprint(body.host_fingerprint)
+            if body.ssh_password is not None:
+                values["password_ciphertext"]=ssh_password.seal(body.ssh_password.get_secret_value(),
+                    ssh_password.context(key,body.hostname,body.username,body.port,body.host_fingerprint))
         if values["live_policy"]:
             values["live_policy"]=approved_file(policy_root,values["live_policy"])
         return HostConfig(host_key=key,**values)
@@ -249,6 +270,19 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
     def hosts(limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
         return list_hosts(engine,limit=limit,offset=offset)
 
+    probe_slots=BoundedSemaphore(4)
+
+    @router.post("/ssh/host-key")
+    def probe_host_key(body:HostKeyProbe,p=Depends(admin)):
+        if not probe_slots.acquire(blocking=False):
+            raise HTTPException(429,"SSH probe busy")
+        try:
+            return ssh_password.discover(body.hostname,body.port)
+        except Exception:
+            raise HTTPException(400,"SSH host key probe failed") from None
+        finally:
+            probe_slots.release()
+
     @router.get("/hosts/{host_key}/config")
     def read_host_config(host_key:str,p=Depends(admin)):
         with engine.connect() as conn:
@@ -256,7 +290,7 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 {"h":host_key}).mappings().one_or_none()
         if row is None:
             raise HTTPException(404,"Unknown managed host")
-        result={key:row[key] for key in HostInput.model_fields}
+        result={key:row[key] for key in HostInput.model_fields if key!="ssh_password"}
         # Never disclose paths or allow CLI-provisioned paths outside the
         # approved directories to be silently replaced by the browser.
         for key,root in (("identity_file",ssh_root),("known_hosts",ssh_root),("live_policy",policy_root)):

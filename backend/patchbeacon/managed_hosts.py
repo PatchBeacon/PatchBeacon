@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
-from dataclasses import dataclass, asdict, replace
+from dataclasses import dataclass, asdict, replace as dc_replace, field
 from .config import Settings
 from pathlib import Path
 import logging
@@ -16,6 +16,7 @@ import re
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .ssh_inventory import SSHTarget, collect, run
+from . import ssh_password
 from .installed_integrity import audit_inventory
 from .repository_live import collect_live
 from .linux_storage import save_inventory
@@ -59,8 +60,8 @@ class HostConfig:
     host_key: str
     hostname: str
     username: str
-    identity_file: str
-    known_hosts: str
+    identity_file: str | None
+    known_hosts: str | None
     port: int = 22
     interval_minutes: int = 30
     cache_only: bool = False
@@ -68,6 +69,12 @@ class HostConfig:
     verify_installed: int | None = None
     upstream_release: str | None = None
     scan_timeout_seconds: int | None = None
+    auth_method: str = 'key'
+    password_ciphertext: str | None = field(default=None,repr=False)
+    host_fingerprint: str | None = None
+
+    def password_scope(self):
+        return ssh_password.context(self.host_key,self.hostname,self.username,self.port,self.host_fingerprint)
 
     def validate(self):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",self.host_key):
@@ -94,10 +101,22 @@ class HostConfig:
             # OpenSSH expands special tokens in paths; accept literal safe paths only.
             if not re.fullmatch(r"/[A-Za-z0-9_./-]+",value) or not Path(value).is_file():
                 raise ValueError("Absolute existing local file required")
-        if Path(self.identity_file).stat().st_mode & 0o077:
-            raise ValueError("SSH private key must not be group/world accessible")
+        if self.auth_method=='key':
+            if not self.identity_file or not self.known_hosts or self.password_ciphertext is not None or self.host_fingerprint is not None:
+                raise ValueError('Key authentication requires key and known_hosts files only')
+            if Path(self.identity_file).stat().st_mode & 0o077:
+                raise ValueError('SSH private key must not be group/world accessible')
+        elif self.auth_method=='password':
+            if self.identity_file is not None or self.known_hosts is not None or not self.password_ciphertext:
+                raise ValueError('Password and verified host fingerprint required')
+            ssh_password.validate_fingerprint(self.host_fingerprint)
+        else:
+            raise ValueError('Unsupported SSH authentication method')
 
     def target(self):
+        if self.auth_method=='password':
+            return SSHTarget(self.hostname,self.username,None,None,self.port,
+                password=ssh_password.unseal(self.password_ciphertext,self.password_scope()),host_fingerprint=self.host_fingerprint)
         return SSHTarget(self.hostname,self.username,Path(self.known_hosts),Path(self.identity_file),self.port)
 
 def host_lock_id(host_key):
@@ -110,21 +129,26 @@ def audit_host_change(conn,actor,action,target):
         audit(conn,actor,action,target)
 
 def register_host(engine,config,*,replace=False,actor=None):
-    config.validate()
     with scheduler_lock(engine,host_lock_id(config.host_key)) as conn, conn.begin():
         audit_host_change(conn,actor,"host.update" if replace else "host.create",config.host_key)
-        current=conn.execute(text("SELECT host_key FROM managed_hosts WHERE host_key=:host_key"),
-                             {"host_key":config.host_key}).scalar_one_or_none()
+        current=conn.execute(text("SELECT * FROM managed_hosts WHERE host_key=:host_key"),
+                             {"host_key":config.host_key}).mappings().one_or_none()
         if current and not replace:
             raise ValueError("Host already registered")
         if replace and not current:
             raise ValueError("Host not registered")
+        if config.auth_method=="password" and config.password_ciphertext is None and current:
+            fields=("auth_method","hostname","username","port","host_fingerprint")
+            if all(getattr(config,k)==current[k] for k in fields):
+                config=dc_replace(config,password_ciphertext=current["password_ciphertext"])
+        config.validate()
         if current:
             # Preserve identity/history and enabled state. Explicit replacement
             # means the administrator asserts this is the same logical host.
             conn.execute(text("""
                 UPDATE managed_hosts SET hostname=:hostname,username=:username,port=:port,
                     identity_file=:identity_file,known_hosts=:known_hosts,interval_minutes=:interval_minutes,
+                    auth_method=:auth_method,password_ciphertext=:password_ciphertext,host_fingerprint=:host_fingerprint,
                     cache_only=:cache_only,live_policy=:live_policy,verify_installed=:verify_installed,
                     upstream_release=:upstream_release,scan_timeout_seconds=:scan_timeout_seconds,updated_at=now(),next_scan_at=now()
                 WHERE host_key=:host_key
@@ -132,9 +156,11 @@ def register_host(engine,config,*,replace=False,actor=None):
         else:
             conn.execute(text("""
                 INSERT INTO managed_hosts(host_key,hostname,username,port,identity_file,known_hosts,
-                    interval_minutes,cache_only,live_policy,verify_installed,upstream_release,scan_timeout_seconds)
+                    interval_minutes,cache_only,live_policy,verify_installed,upstream_release,scan_timeout_seconds,
+                    auth_method,password_ciphertext,host_fingerprint)
                 VALUES (:host_key,:hostname,:username,:port,:identity_file,:known_hosts,
-                    :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release,:scan_timeout_seconds)
+                    :interval_minutes,:cache_only,:live_policy,:verify_installed,:upstream_release,:scan_timeout_seconds,
+                    :auth_method,:password_ciphertext,:host_fingerprint)
             """),asdict(config))
 
 def set_enabled(engine,host_key,enabled,*,actor=None):
@@ -152,7 +178,7 @@ def list_hosts(engine,*,limit=None,offset=0):
     with engine.connect() as conn:
         return [dict(row) for row in conn.execute(text("""
             SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
-                h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
+                h.auth_method,h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
                 r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
                 r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
                 i.id AS latest_inventory_id,
@@ -182,7 +208,7 @@ def recover_abandoned(conn,host_key):
 
 def claim(conn,host,trigger):
     config=HostConfig(**{k:host[k] for k in HostConfig.__dataclass_fields__})
-    settings={k:v for k,v in asdict(config).items() if k not in ("identity_file","known_hosts","live_policy")}
+    settings={k:v for k,v in asdict(config).items() if k not in ("identity_file","known_hosts","live_policy","password_ciphertext","host_fingerprint")}
     with conn.begin():
         conn.execute(text('UPDATE managed_hosts SET scan_requested=false WHERE host_key=:host'),{'host':config.host_key})
         rid=conn.execute(text("""
@@ -319,7 +345,7 @@ def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector
         if not keys:
             return results
         parallel=min(workers,len(keys))
-        worker_settings=replace(settings,requests_per_second=settings.requests_per_second/parallel) if isinstance(settings,Settings) else settings
+        worker_settings=dc_replace(settings,requests_per_second=settings.requests_per_second/parallel) if isinstance(settings,Settings) else settings
         with ThreadPoolExecutor(max_workers=parallel,thread_name_prefix="pb-scan") as pool:
             futures={pool.submit(scan_one,engine,worker_settings,key,"scheduled",collector):key for key in keys}
             for future in as_completed(futures):

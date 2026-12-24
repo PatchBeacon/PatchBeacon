@@ -99,13 +99,22 @@ async function hostForm(key=null){
   const session=state.token;
   const data=key?await api(hostPath(key)+"/config"):{port:22,interval_minutes:30};
   if(session!==state.token)return;
-  showModal(key?"edit_host":"add_host",formBox([
+  const observed=el("p",{class:"form-hint","aria-live":"polite"});
+  const probeButton=button("ssh_probe",async()=>{
+    const result=await api("/ssh/host-key",{method:"POST",body:{hostname:val(form,"hostname"),port:Number(val(form,"port"))}});
+    observed.textContent=t("ssh_observed")+" "+result.algorithm+" "+result.fingerprint;
+  });
+  const form=formBox([
     field("host_key","host_key",key||"",{required:true,readOnly:Boolean(key),maxlength:128,pattern:"[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}"}),
     field("hostname","hostname",data.hostname,{required:true,maxlength:253}),
     field("username","ssh_user",data.username,{required:true,maxlength:64}),
     field("port","port",data.port,{type:"number",required:true,min:1,max:65535}),
-    field("identity_file","identity_file",data.identity_file,{required:true,maxlength:128}),
-    field("known_hosts","known_hosts",data.known_hosts,{required:true,maxlength:128}),
+    field("auth_method","ssh_auth_method",data.auth_method||"key",{options:[["key","ssh_key_auth"],["password","ssh_password_auth"]]}),
+    field("identity_file","identity_file",data.identity_file,{maxlength:128}),
+    field("known_hosts","known_hosts",data.known_hosts,{maxlength:128}),
+    field("ssh_password","ssh_password","",{type:"password",autocomplete:"new-password",maxlength:1024}),
+    field("host_fingerprint","ssh_fingerprint",data.host_fingerprint,{maxlength:50,wide:true}),
+    el("div",{class:"wide",id:"ssh-probe"},probeButton,observed,el("p",{class:"form-hint"},t("ssh_fingerprint_hint")),el("p",{class:"form-hint"},t("ssh_password_hint"))),
     field("interval_minutes","interval",data.interval_minutes,{type:"number",required:true,min:5,max:10080}),
     field("scan_timeout_seconds","timeout",data.scan_timeout_seconds,{type:"number",min:30,max:3600}),
     field("verify_installed","integrity_limit",data.verify_installed,{type:"number",min:1,max:1000}),
@@ -114,13 +123,31 @@ async function hostForm(key=null){
     field("cache_only","cache_only",data.cache_only,{type:"checkbox"})
   ],async f=>{
     const host=val(f,"host_key"),body={hostname:val(f,"hostname"),username:val(f,"username"),
-      identity_file:val(f,"identity_file"),known_hosts:val(f,"known_hosts"),port:Number(val(f,"port")),
+      auth_method:val(f,"auth_method"),port:Number(val(f,"port")),
       interval_minutes:Number(val(f,"interval_minutes")),scan_timeout_seconds:optNum(f,"scan_timeout_seconds"),
       verify_installed:optNum(f,"verify_installed"),upstream_release:val(f,"upstream_release")||null,
       live_policy:val(f,"live_policy")||null,cache_only:checked(f,"cache_only")};
+    if(body.auth_method==="password"){
+      body.host_fingerprint=val(f,"host_fingerprint").trim();
+      const password=val(f,"ssh_password");
+      if(password)body.ssh_password=password;
+      if(!password&&(!key||data.auth_method!=="password"||body.hostname!==data.hostname||body.username!==data.username||body.port!==data.port||body.host_fingerprint!==data.host_fingerprint))throw new Error(t("ssh_password_required"));
+      if(!/^SHA256:[A-Za-z0-9+/]{43}$/.test(body.host_fingerprint))throw new Error(t("ssh_fingerprint_hint"));
+    }else{
+      body.identity_file=val(f,"identity_file");body.known_hosts=val(f,"known_hosts");
+    }
     await api(hostPath(host),{method:key?"PUT":"POST",body});
-    closeModal();go("host",{host_key:host});notify(t("saved"));
-  },"host_hint"));
+    f.reset();closeModal();go("host",{host_key:host});notify(t("saved"));
+  },"host_hint");
+  function mode(){
+    const password=val(form,"auth_method")==="password";
+    for(const [name,visible,required] of [["identity_file",!password,true],["known_hosts",!password,true],["ssh_password",password,!key||data.auth_method!=="password"],["host_fingerprint",password,true]]){
+      const input=form.elements.namedItem(name);input.disabled=!visible;input.required=visible&&required;input.closest("label").hidden=!visible;
+    }
+    form.querySelector("#ssh-probe").hidden=!password;
+  }
+  form.elements.namedItem("auth_method").addEventListener("change",mode);
+  mode();showModal(key?"edit_host":"add_host",form);
 }
 function tabs(items,current,change){
   return el("div",{class:"tabs"},items.map(k=>el("button",{type:"button",class:"secondary",
