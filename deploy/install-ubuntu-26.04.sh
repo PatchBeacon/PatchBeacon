@@ -10,7 +10,8 @@ WEB=/var/www/patchbeacon
 REPO=https://github.com/PatchBeacon/PatchBeacon.git
 SITE=$CONF/apache.conf
 MARKER=$CONF/.ubuntu-installer
-PORT=8443
+PORT=""
+SCHEME=http
 SERVER=""
 BIND_ADDRESS=""
 LOCAL_ONLY=0
@@ -26,20 +27,21 @@ trap 'printf "\n[PatchBeacon] Failed at line %s. Inspect the error above. No dat
 usage(){
     cat <<'HELP'
 Usage: sudo bash install-ubuntu-26.04.sh [options]
-  --server-name NAME      TLS name / Apache ServerName (default selected IPv4)
+  --server-name NAME      Apache ServerName / optional TLS name (default selected IPv4)
   --bind-address IPv4     Optional single private IPv4 listener (plus loopback)
   --local-only            Listen only on loopback; use an SSH tunnel
-  --port PORT             Dedicated HTTPS port (default 8443)
+  --port PORT             Dedicated web port (default HTTP 8080, HTTPS 8443)
   --allow-cidr IPv4/CIDR  Management subnet, repeatable (default: connected private LANs)
-  --tls-cert FILE         Existing trusted PEM certificate/full chain
+  --tls-cert FILE         Enable HTTPS with an existing trusted PEM certificate/full chain
   --tls-key FILE          Matching private key (both options required together)
   --revision SHA          Install a specific reviewed Git commit (fresh install only)
   --reuse-service-account Explicitly reuse a verified, unused local service user/group
   --no-initial-import     Enable timers without explicitly starting feed imports
   --help                  Show help
 
-Default: HTTPS on all IPv4 interfaces (0.0.0.0), with access restricted to connected private networks.
-The initial password is publicly known: install only on a trusted LAN.
+Default: HTTP on all IPv4 interfaces (0.0.0.0), with access restricted to connected private networks.
+HTTP transmits credentials and tokens unencrypted. Use only a trusted isolated LAN.
+HTTPS is enabled only when both TLS files are explicitly supplied.
 Re-running repairs the installer-managed deployment without resetting accounts,
 changing the checkout revision or replacing application configuration.
 Pass the same options on each run. Not an automatic release upgrader.
@@ -70,9 +72,12 @@ done
 . /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 26.04 ]] || die "Ubuntu 26.04 LTS is required."
 [[ $(ps -p 1 -o comm=) == systemd ]] || die "A booted systemd host is required."
-[[ $PORT =~ ^[0-9]{1,5}$ ]] || die "Invalid HTTPS port."
+[[ -z $CERT && -z $KEY || -n $CERT && -n $KEY ]] || die "Supply both TLS files."
+if [[ -n $CERT ]]; then SCHEME=https; fi
+if [[ -z $PORT ]]; then if [[ $SCHEME == https ]]; then PORT=8443; else PORT=8080; fi; fi
+[[ $PORT =~ ^[0-9]{1,5}$ ]] || die "Invalid web port."
 PORT=$((10#$PORT))
-((PORT>=1 && PORT<=65535 && PORT!=8765)) || die "Invalid or reserved HTTPS port."
+((PORT>=1 && PORT<=65535 && PORT!=8765)) || die "Invalid or reserved web port."
 [[ -z $SERVER || $SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || die "Use a DNS name or IPv4 address."
 [[ -z $CERT && -z $KEY || -n $CERT && -n $KEY ]] || die "Supply both TLS files."
 [[ -z $REVISION || $REVISION =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "Invalid commit SHA."
@@ -160,7 +165,7 @@ PY
     if (("${#CIDRS[@]}"==0)); then
         log "No connected private IPv4 subnet found; only local requests are authorized."
     fi
-    log "HTTPS listener: $BIND; preferred address: $PRIMARY; allowed networks: ${CIDRS[*]}"
+    log "$SCHEME listener: $BIND; preferred address: $PRIMARY; allowed networks: ${CIDRS[*]}"
 fi
 if [[ -z $SERVER ]]; then SERVER=$PRIMARY; if [[ $PRIMARY == 127.0.0.1 ]]; then SERVER=localhost; fi; fi
 
@@ -355,46 +360,31 @@ for i in {1..30}; do
 done
 curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8765/api/v1/health >/dev/null || die "API startup failed. Check journalctl -u patchbeacon-api."
 
-log "Publishing frontend and dedicated Apache HTTPS site"
+log "Publishing frontend and dedicated Apache $SCHEME site"
 install -d -m 0755 -o root -g root "$WEB" "$WEB/assets"
 install -m 0644 "$APP/frontend/index.html" "$WEB/index.html"
 for f in "$APP"/frontend/assets/*; do
     [[ -f $f && ! -L $f ]] || die "Unexpected frontend asset."
     install -m 0644 "$f" "$WEB/assets/"
 done
-GENERATED_CERT=0
-if [[ -z $CERT ]]; then
-    GENERATED_CERT=1
-    install -d -m 0700 -o root -g root "$CONF/tls"
-    san=DNS:localhost,IP:127.0.0.1
-    for address in "${LAN_IPS[@]}"; do san+=,IP:$address; done
-    if [[ $SERVER != localhost && $SERVER != 127.0.0.1 && ",$san," != *",IP:$SERVER,"* ]]; then
-        if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then san+=,IP:$SERVER
-        else san+=,DNS:$SERVER; fi
+# TLS is opt-in. Never generate or delete certificates automatically.
+if [[ $SCHEME == https ]]; then
+    [[ -s $CERT && -s $KEY ]] || die "Incomplete TLS pair."
+    openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || die "TLS certificate expired."
+    if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then
+        openssl x509 -in "$CERT" -noout -checkip "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
+    else
+        openssl x509 -in "$CERT" -noout -checkhost "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
     fi
-    # Distinct filenames for each SAN set preserve old certificates and keys
-    # when upgrading an existing localhost-only installation.
-    cert_id=$(printf '%s' "$san" | sha256sum | cut -c1-24)
-    CERT=$CONF/tls/server-$cert_id.crt; KEY=$CONF/tls/server-$cert_id.key
-    if [[ ! -e $CERT && ! -e $KEY ]]; then
-        openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$SERVER" \
-            -addext "subjectAltName=$san" -keyout "$KEY" -out "$CERT"
-        chmod 0600 "$KEY"; chmod 0644 "$CERT"
-    fi
-fi
-[[ -s $CERT && -s $KEY ]] || die "Incomplete TLS pair."
-openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || die "TLS certificate expired."
-if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then
-    openssl x509 -in "$CERT" -noout -checkip "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
+    [[ $(openssl x509 -in "$CERT" -pubkey -noout | sha256sum) == $(openssl pkey -in "$KEY" -pubout | sha256sum) ]] ||
+        die "TLS key does not match certificate."
 else
-    openssl x509 -in "$CERT" -noout -checkhost "$SERVER" | grep -q 'does match' || die "TLS name mismatch."
+    log "WARNING: HTTP is unencrypted. Configure TLS manually before production use."
 fi
-[[ $(openssl x509 -in "$CERT" -pubkey -noout | sha256sum) == $(openssl pkey -in "$KEY" -pubout | sha256sum) ]] ||
-    die "TLS key does not match certificate."
 # A dedicated Apache instance never includes global ports.conf, sites-enabled
 # or unrelated enabled modules. In particular it never claims ports 80/443
-# merely because SSL is enabled.
-if ss -H -ltn "sport = :$PORT" | grep -q .; then die "HTTPS port in use; choose --port."; fi
+# unless the administrator explicitly selects them.
+if ss -H -ltn "sport = :$PORT" | grep -q .; then die "Web port in use; choose --port."; fi
 if [[ -f $SITE ]]; then
     grep -qx '# Managed by PatchBeacon Ubuntu installer' "$SITE" || die "Refusing to overwrite unmanaged Apache configuration."
 fi
@@ -420,26 +410,29 @@ LoadModule mime_module /usr/lib/apache2/modules/mod_mime.so
 LoadModule headers_module /usr/lib/apache2/modules/mod_headers.so
 LoadModule proxy_module /usr/lib/apache2/modules/mod_proxy.so
 LoadModule proxy_http_module /usr/lib/apache2/modules/mod_proxy_http.so
-LoadModule ssl_module /usr/lib/apache2/modules/mod_ssl.so
 TypesConfig /etc/mime.types
-SSLSessionCache none
-SSLProtocol -all +TLSv1.2 +TLSv1.3
 <Directory />
     AllowOverride None
     Require all denied
 </Directory>
 APACHE
+    if [[ $SCHEME == https ]]; then
+        printf '%s\n' 'LoadModule ssl_module /usr/lib/apache2/modules/mod_ssl.so' 'SSLSessionCache none' 'SSLProtocol -all +TLSv1.2 +TLSv1.3'
+    fi
     if [[ $BIND == 0.0.0.0 ]]; then
-        printf 'Listen 0.0.0.0:%s https\n<VirtualHost *:%s>\n' "$PORT" "$PORT"
+        printf 'Listen 0.0.0.0:%s %s\n<VirtualHost *:%s>\n' "$PORT" "$SCHEME" "$PORT"
     else
-        printf 'Listen 127.0.0.1:%s https\n' "$PORT"
+        printf 'Listen 127.0.0.1:%s %s\n' "$PORT" "$SCHEME"
         if [[ $BIND != 127.0.0.1 ]]; then
-            printf 'Listen %s:%s https\n<VirtualHost 127.0.0.1:%s %s:%s>\n' "$BIND" "$PORT" "$PORT" "$BIND" "$PORT"
+            printf 'Listen %s:%s %s\n<VirtualHost 127.0.0.1:%s %s:%s>\n' "$BIND" "$PORT" "$SCHEME" "$PORT" "$BIND" "$PORT"
         else
             printf '<VirtualHost 127.0.0.1:%s>\n' "$PORT"
         fi
     fi
-    printf 'ServerName %s\nSSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$SERVER" "$CERT" "$KEY"
+    printf 'ServerName %s\n' "$SERVER"
+    if [[ $SCHEME == https ]]; then
+        printf 'SSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$CERT" "$KEY"
+    fi
     cat "$APP/deploy/apache/patchbeacon-web.example.conf"
     printf '\n<Location "/">\n    <RequireAny>\n        Require local\n'
     for cidr in "${CIDRS[@]}"; do printf '        Require ip %s\n' "$cidr"; done
@@ -456,24 +449,59 @@ restore_site(){
 }
 install -d -m 0755 /run/patchbeacon-web
 install -d -m 0750 -o root -g root /var/log/patchbeacon-web
-if ! /usr/sbin/apache2 -f "$SITE" -t; then restore_site; die "Apache configuration invalid; previous config restored."; fi
-if ! systemctl enable --now patchbeacon-web.service; then
-    restore_site
-    die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
-fi
-# Verify TLS; never disable certificate checks.
-curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:$PRIMARY" -fsS --max-time 10)
-if ((GENERATED_CERT)); then curl_args+=(--cacert "$CERT"); fi
-for i in {1..20}; do
-    if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
-    sleep 1
-done
-if ! curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null ||
-   ! page=$(curl "${curl_args[@]}" "https://$SERVER:$PORT/") || [[ $page != *PatchBeacon* ]]; then
+web_diagnostics(){
+    systemctl status patchbeacon-web.service patchbeacon-api.service --no-pager -l >&2 || true
+    ss -ltnp "sport = :$PORT" >&2 || true
+    journalctl -u patchbeacon-web.service -n 40 --no-pager >&2 || true
+    tail -n 40 /var/log/patchbeacon-web/error.log >&2 || true
+}
+web_failure(){
+    web_diagnostics
     systemctl stop patchbeacon-web.service || true
     restore_site
     if ((had_site)); then systemctl start patchbeacon-web.service || true; fi
-    die "Web health check failed. Inspect /var/log/patchbeacon-web/error.log and journalctl -u patchbeacon-web."
+    die "$1"
+}
+if ! /usr/sbin/apache2 -f "$SITE" -t; then
+    web_failure "Apache configuration invalid; previous config restored."
+fi
+# Explicit restart ensures the new protocol and port are actually applied.
+systemctl enable patchbeacon-web.service
+if ! systemctl restart patchbeacon-web.service; then
+    web_failure "Dedicated Apache instance failed; previous config restored."
+fi
+# Loopback is always bound, including wildcard mode. Preserve the requested
+# virtual-host name and TLS validation but do not depend on a LAN route for
+# the service readiness check.
+curl_args=(--noproxy '*' -fsS --connect-timeout 2 --max-time 5)
+probe(){
+    local address=$1 path=$2
+    curl "${curl_args[@]}" --resolve "$SERVER:$PORT:$address" "$SCHEME://$SERVER:$PORT$path"
+}
+ready=0
+for i in {1..30}; do
+    if systemctl is-active --quiet patchbeacon-web.service &&
+       probe 127.0.0.1 /api/v1/health >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    sleep 1
+done
+if ((!ready)) || ! page=$(probe 127.0.0.1 /) || [[ $page != *PatchBeacon* ]]; then
+    web_failure "Local web health check failed; previous config restored."
+fi
+log "Local web frontend and API proxy verified ($SCHEME, port $PORT)."
+# Check the actual LAN destination separately. A host firewall may prevent
+# this test even if Apache is correctly listening. Do not roll back a working
+# local service merely because the LAN probe fails.
+if [[ $PRIMARY != 127.0.0.1 ]]; then
+    if probe "$PRIMARY" /api/v1/health >/dev/null; then
+        log "LAN address health check passed: $PRIMARY:$PORT"
+    else
+        log "WARNING: LAN address health check failed at $PRIMARY:$PORT. Local service remains installed. Check firewall and interface routing."
+        ss -ltnp "sport = :$PORT" >&2 || true
+        ip -4 addr show >&2 || true
+    fi
 fi
 rm -f "$old"
 log "Enabling scheduled monitoring and notification services"
@@ -485,17 +513,21 @@ if ((IMPORT)); then
     systemctl start --no-block patchbeacon-linux-sync.service
 fi
 log "Installation complete"
-printf '  URL: https://%s:%s/\n  Source revision: %s\n  Config: %s/config.toml\n' "$SERVER" "$PORT" "$(git -C "$APP" rev-parse HEAD)" "$CONF"
+printf '  URL: %s://%s:%s/\n  Source revision: %s\n  Config: %s/config.toml\n' "$SCHEME" "$SERVER" "$PORT" "$(git -C "$APP" rev-parse HEAD)" "$CONF"
 if [[ $pending == yes ]]; then
     printf '  Initial web account: Admin / Administrator\n  Change password at first login. Existing accounts were not reset.\n'
 fi
 if ((LOCAL_ONLY)); then
-    printf '  Local-only HTTPS. From your workstation, use:\n    ssh -L %s:127.0.0.1:%s YOUR_SSH_USER@SERVER\n  Open https://%s:%s/ using the tunnel (resolve the name locally if needed).\n' "$PORT" "$PORT" "$SERVER" "$PORT"
+    printf '  Local-only web access. From your workstation, use:\n    ssh -L %s:127.0.0.1:%s YOUR_SSH_USER@SERVER\n  Open %s://%s:%s/ using the tunnel (resolve the name locally if needed).\n' "$PORT" "$PORT" "$SCHEME" "$SERVER" "$PORT"
 fi
 if ((!LOCAL_ONLY)); then
     printf '  Listening on: %s:%s\n  Allowed network(s): %s\n' "$BIND" "$PORT" "${CIDRS[*]}"
 fi
-printf '  TLS certificate: %s\n  Verify its fingerprint before trusting a self-signed certificate.\n' "$CERT"
-openssl x509 -in "$CERT" -noout -fingerprint -sha256
+if [[ $SCHEME == https ]]; then
+    printf '  TLS certificate: %s\n' "$CERT"
+    openssl x509 -in "$CERT" -noout -fingerprint -sha256
+else
+    printf '  HTTP only: credentials and session tokens are unencrypted. Configure TLS manually for production.\n'
+fi
 printf '  Timers: systemctl list-timers "patchbeacon-*"\n  Logs: journalctl -u patchbeacon-sync -u patchbeacon-linux-sync -u patchbeacon-api -u patchbeacon-web\n'
 printf '  Register SSH targets and configure repository keys/notification channels separately.\n'
