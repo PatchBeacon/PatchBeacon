@@ -4,6 +4,7 @@ Docker publishes the RPM fingerprint in its RHEL/CentOS install guides.
 The Debian key fingerprint is documented in Docker's public repository
 signature issue #905. Key rotations require a reviewed catalog update.
 """
+import re
 from .repository_inventory import endpoint
 
 DOCKER_DEB = "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
@@ -84,6 +85,16 @@ def distribution_policy(distro,repo,architecture):
     elif distro.id=="ubuntu" and distro.release in UBUNTU_CODENAMES:
         codename=UBUNTU_CODENAMES[distro.release]
         roots=("archive.ubuntu.com/ubuntu","security.ubuntu.com/ubuntu","ports.ubuntu.com/ubuntu-ports")
+        # Canonical's official country-mirror namespace:
+        # https://ubuntu.com/project/docs/release-team/mirrors/
+        # Match the exact /ubuntu root, not arbitrary mirror paths or domains.
+        # The existing Ubuntu archive signing-key pin still applies.
+        country_roots=set()
+        for ep in repo.get("endpoints",[]):
+            match=re.fullmatch(r"https?://([a-z]{2}\.archive\.ubuntu\.com)",ep.get("origin",""))
+            if match:
+                country_roots.add(match[1]+"/ubuntu")
+        roots+=tuple(sorted(country_roots))
         components=("main","restricted","universe","multiverse")
         key_urls=["https://archive.ubuntu.com/ubuntu/project/ubuntu-archive-keyring.gpg"]
         pins=[UBUNTU_ARCHIVE]
