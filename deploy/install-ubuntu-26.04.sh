@@ -17,6 +17,7 @@ CERT=""
 KEY=""
 IMPORT=1
 REVISION=""
+REUSE_SERVICE_ACCOUNT=0
 log(){ printf '\n[PatchBeacon] %s\n' "$*"; }
 die(){ printf '\n[PatchBeacon] ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'printf "\n[PatchBeacon] Failed at line %s. Inspect the error above. No database is automatically deleted.\n" "$LINENO" >&2' ERR
@@ -29,6 +30,7 @@ Usage: sudo bash install-ubuntu-26.04.sh [options]
   --tls-cert FILE         Existing trusted PEM certificate/full chain
   --tls-key FILE          Matching private key (both options required together)
   --revision SHA          Install a specific reviewed Git commit (fresh install only)
+  --reuse-service-account Explicitly reuse a verified, unused local service user/group
   --no-initial-import     Enable timers without explicitly starting feed imports
   --help                  Show help
 
@@ -51,6 +53,7 @@ while (($#)); do
           --revision) REVISION=$2;;
         esac
         shift 2;;
+      --reuse-service-account) REUSE_SERVICE_ACCOUNT=1; shift;;
       --no-initial-import) IMPORT=0; shift;;
       --help|-h) usage; exit 0;;
       *) die "Unknown option: $1";;
@@ -120,11 +123,47 @@ DBPORT=$(pg_lsclusters --no-header | awk -v c="$CLUSTER" '$1=="18"&&$2==c{print 
 [[ $DBPORT =~ ^[0-9]+$ ]] || die "Cannot determine PostgreSQL port."
 sql(){ runuser -u postgres -- /usr/lib/postgresql/18/bin/psql -X -w -h /var/run/postgresql -p "$DBPORT" -d postgres -v ON_ERROR_STOP=1 "$@"; }
 [[ $(sql -Atc 'SHOW server_version_num') =~ ^18[0-9]{4}$ ]] || die "PostgreSQL 18 required."
+# Explicit adoption is limited to an unused, locked local system identity.
+# Never modify an existing user's password, shell, group or home.
+validate_existing_service_account(){
+    local entry group_entry uid gid home shell minimum state members
+    group_entry=$(getent -s files group patchbeacon) ||
+        die "Existing service group is not local."
+    IFS=: read -r _ _ gid members <<<"$group_entry"
+    [[ $gid =~ ^[0-9]+$ && $gid != 0 && -z $members ]] ||
+        die "Existing service group is privileged or has explicit members."
+    if getent passwd patchbeacon >/dev/null; then
+        entry=$(getent -s files passwd patchbeacon) ||
+            die "Existing service user is not local."
+        IFS=: read -r _ _ uid _ _ home shell <<<"$entry"
+        minimum=$(awk '$1=="UID_MIN"{print $2; exit}' /etc/login.defs)
+        minimum=${minimum:-1000}
+        [[ $uid =~ ^[0-9]+$ && $minimum =~ ^[0-9]+$ ]] ||
+            die "Cannot validate service UID."
+        ((uid>0 && uid<minimum)) || die "Existing service user is not a system account."
+        [[ $(id -g patchbeacon) == "$gid" && $(id -G patchbeacon) == "$gid" ]] ||
+            die "Existing service user has an unexpected primary or supplementary group."
+        case "$shell" in /usr/sbin/nologin|/sbin/nologin|/bin/false|/usr/bin/false) ;; *) die "Existing service user permits login.";; esac
+        state=$(passwd -S patchbeacon | awk '{print $2}')
+        [[ $state == L ]] || die "Existing service password is not locked."
+        if pgrep -u "$uid" >/dev/null || pgrep -U "$uid" >/dev/null; then
+            die "Existing service account has running processes; inspect them manually."
+        fi
+    fi
+    # Another account must not share the group used to protect secrets.
+    if getent passwd | awk -F: -v gid="$gid" '$4==gid && $1!="patchbeacon"{found=1} END{exit !found}'; then
+        die "Existing service group is shared with another account."
+    fi
+    log "Explicitly reusing verified local service identity; no account changes."
+}
+
 if [[ ! -f $MARKER ]]; then
     [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='patchbeacon'") == 0 ]] || die "Existing unmanaged database role."
     [[ $(sql -Atc "SELECT count(*) FROM pg_database WHERE datname='patchbeacon'") == 0 ]] || die "Existing unmanaged database."
-    ! getent passwd patchbeacon >/dev/null || die "Existing unmanaged service user."
-    ! getent group patchbeacon >/dev/null || die "Existing unmanaged service group."
+    if getent passwd patchbeacon >/dev/null || getent group patchbeacon >/dev/null; then
+        ((REUSE_SERVICE_ACCOUNT)) || die "Existing unmanaged service identity. If it is dedicated to PatchBeacon, rerun with --reuse-service-account."
+        validate_existing_service_account
+    fi
     install -d -m 0750 -o root -g root "$CONF"
     printf 'Ubuntu 26.04 native installer\n' >"$MARKER"
     chmod 0600 "$MARKER"
@@ -134,7 +173,10 @@ if ! getent passwd patchbeacon >/dev/null; then
     useradd --system --gid patchbeacon --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin patchbeacon
 fi
 [[ $(id -u patchbeacon) != 0 && $(id -gn patchbeacon) == patchbeacon ]] || die "Invalid service account."
-[[ $(getent passwd patchbeacon | cut -d: -f7) == /usr/sbin/nologin ]] || die "Unexpected service shell."
+case "$(getent passwd patchbeacon | cut -d: -f7)" in
+    /usr/sbin/nologin|/sbin/nologin|/bin/false|/usr/bin/false) ;;
+    *) die "Unexpected service shell.";;
+esac
 install -d -m 0750 -o root -g patchbeacon "$CONF" "$CONF/ssh" "$CONF/repository-policies" "$CONF/trusted-keys" "$CONF/secrets"
 if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='patchbeacon'") == 0 ]]; then
     sql -c 'CREATE ROLE patchbeacon LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
