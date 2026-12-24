@@ -556,11 +556,11 @@ if ! systemctl restart patchbeacon-web.service; then
 fi
 # Loopback is always bound, including wildcard mode. Preserve the requested
 # virtual-host name and TLS validation but do not depend on a LAN route for
-# the service readiness check.
+# the service readiness check. --connect-to also works when SERVER is an IP literal.
 curl_args=(--noproxy '*' -fsS --connect-timeout 2 --max-time 5)
 probe(){
     local address=$1 path=$2
-    curl "${curl_args[@]}" --resolve "$SERVER:$PORT:$address" "$SCHEME://$SERVER:$PORT$path"
+    curl "${curl_args[@]}" --connect-to "$SERVER:$PORT:$address:$PORT" "$SCHEME://$SERVER:$PORT$path"
 }
 ready=0
 for i in {1..30}; do
