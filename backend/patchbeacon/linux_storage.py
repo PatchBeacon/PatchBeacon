@@ -4,6 +4,11 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import logging
+import json
+import tarfile
+import zipfile
+import lzma
+import httpx
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .database import make_engine
@@ -16,6 +21,30 @@ from .repository_intelligence import save_report
 
 LOG = logging.getLogger(__name__)
 LOCK_ID = 0x50415443484C4E58
+MAX_FEED_BYTES = 256 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+
+# Only fixed internal messages are permitted in logs, not URLs, SQL parameters
+# or arbitrary input-derived exception text.
+SAFE_ERRORS = {
+    'Response exceeds configured safety limit','OSV archive exceeds expansion limits',
+    'OSV archive contains too many entries','OSV entry exceeds size limit',
+    'Invalid OSV archive member','Invalid OSV record','Vendor feed contains no usable rules',
+    'Duplicate JSON key','Non-standard JSON number','Non-public destination rejected',
+    'No public destination found','Unexpected 304','Invalid public HTTPS URL','Too many redirects',
+}
+
+def feed_error(exc):
+    if isinstance(exc,httpx.HTTPStatusError):
+        return f'HTTP {exc.response.status_code}'
+    if isinstance(exc,json.JSONDecodeError):
+        return f'Invalid JSON at line {exc.lineno}, column {exc.colno}'
+    if isinstance(exc,(tarfile.TarError,zipfile.BadZipFile,lzma.LZMAError)):
+        return 'Invalid or corrupt compressed archive'
+    if isinstance(exc,ValueError) and str(exc) in SAFE_ERRORS:
+        return str(exc)
+    return type(exc).__name__
+
 
 def save_inventory(engine, host_key, inventory, *, scan_run_id=None):
     require_supported(inventory.distro)
@@ -53,17 +82,19 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
     with engine.begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": LOCK_ID})
         state = conn.execute(text("""
-            SELECT s.snapshot_id, s.etag, s.last_modified, f.sha256
+            SELECT s.snapshot_id, s.etag, s.last_modified, f.sha256, f.url
             FROM linux_feed_state s JOIN linux_feed_snapshots f ON f.id=s.snapshot_id
             WHERE s.source=:source
         """), {"source": name}).mappings().one_or_none()
         headers = {}
-        if state:
+        if state and state["url"]==url:
             if state["etag"]:
                 headers["If-None-Match"] = state["etag"]
             if state["last_modified"]:
                 headers["If-Modified-Since"] = state["last_modified"]
-        response = client.get(url, headers=headers, max_bytes=256 * 1024 * 1024)
+        limit=MAX_ARCHIVE_BYTES if archive else MAX_FEED_BYTES
+        LOG.info('Linux feed %s: downloading (limit %d MiB)',name,limit//1024**2)
+        response = client.get(url, headers=headers, max_bytes=limit)
         now = datetime.now(timezone.utc)
         if response.status_code == 304:
             if not state or not headers:
@@ -71,6 +102,7 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
             conn.execute(text("UPDATE linux_feed_state SET checked_at=:now WHERE source=:source"),
                          {"now": now, "source": name})
             return 0
+        LOG.info('Linux feed %s: received %d bytes; validating and importing',name,len(response.content))
         digest = hashlib.sha256(response.content).hexdigest()
         if state and digest == state["sha256"]:
             sid = state["snapshot_id"]
@@ -85,10 +117,10 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
             sid = conn.execute(text("""
                 INSERT INTO linux_feed_snapshots (source, url, sha256, compressed_payload)
                 VALUES (:source, :url, :digest, :payload)
-                ON CONFLICT (source, sha256) DO UPDATE SET sha256=EXCLUDED.sha256
+                ON CONFLICT (source, sha256) DO UPDATE SET url=EXCLUDED.url
                 RETURNING id
             """), dict(source=name, url=url, digest=digest,
-                       payload=gzip.compress(response.content, compresslevel=3))).scalar_one()
+                       payload=gzip.compress(response.content, compresslevel=1 if archive else 3))).scalar_one()
             conn.execute(text("DELETE FROM linux_package_rules WHERE source=:source"), {"source": name})
             query = text("""
                 INSERT INTO linux_package_rules (source, snapshot_id, distribution, release,
@@ -130,7 +162,7 @@ def synchronize_linux(settings, sources=None, *, archive=False):
                     LOG.info("Linux feed %s refreshed: %d inserted rules", name, count)
                 except Exception as exc:
                     errors += 1
-                    LOG.warning("Linux feed %s failed (%s)", name, type(exc).__name__)
+                    LOG.warning("Linux feed %s failed (%s): %s", name, type(exc).__name__, feed_error(exc))
     finally:
         engine.dispose()
     return errors

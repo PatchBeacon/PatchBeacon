@@ -2,8 +2,9 @@ import io
 import json
 import unittest
 import zipfile
+import tarfile
 from functools import partial
-from patchbeacon.osv_sources import record_rules, archive_rules, release_scope
+from patchbeacon.osv_sources import record_rules, archive_rules, release_scope, OSV_SOURCES
 from patchbeacon.linux_inventory import detect_distribution, Package
 from patchbeacon.linux_versions import compare_versions
 from patchbeacon.package_matching import evaluate, Status
@@ -52,6 +53,30 @@ class OsvTests(unittest.TestCase):
         self.assertEqual(evaluate(alma,pkg,rule,compare,**kwargs).status,Status.UNKNOWN)
         record["related"].append("CVE-2025-1235")
         self.assertTrue(all(not r.rule.scope_verified for r in record_rules(record,"rocky")))
+
+    def test_canonical_tar_archive(self):
+        record={"id":"UBUNTU-CVE-2026-1234","affected":[affected("Ubuntu:26.04:LTS",
+            "openssl","pkg:deb/ubuntu/openssl?arch=source")]}
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream,mode="w:xz") as archive:
+            raw=json.dumps(record).encode()
+            info=tarfile.TarInfo("osv/cve/test.json")
+            info.size=len(raw)
+            archive.addfile(info,io.BytesIO(raw))
+        result=list(OSV_SOURCES["osv-ubuntu"][1](stream.getvalue()))
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0].rule.release,"26.04")
+        self.assertEqual(result[0].rule.fixed_version,"1.0-2")
+        from unittest.mock import patch
+        with patch("patchbeacon.osv_sources.MAX_EXPANDED",1):
+            with self.assertRaisesRegex(ValueError,"expansion limits"):
+                list(archive_rules(stream.getvalue(),"ubuntu"))
+
+    def test_safe_feed_error_messages(self):
+        from patchbeacon.linux_storage import feed_error
+        self.assertEqual(feed_error(ValueError("Response exceeds configured safety limit")),
+                         "Response exceeds configured safety limit")
+        self.assertEqual(feed_error(ValueError("password=secret")), "ValueError")
 
     def test_suse_binary_expansion_and_archive(self):
         record = {"id":"SUSE-SU-2025:1","related":["CVE-2025-1234"],"affected":[affected(

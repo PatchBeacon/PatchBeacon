@@ -6,6 +6,7 @@ Other records remain candidate associations, never a proof of vulnerability.
 import io
 import re
 import zipfile
+import tarfile
 from functools import partial
 from urllib.parse import quote, urlsplit, parse_qs
 from .linux_sources import CVE, SourceRule
@@ -121,27 +122,61 @@ def record_rules(record, distro):
                                         "affected": affected, "cve_association": "direct" if cve in direct else "related",
                                         "ecosystem": ecosystem})
 
-def archive_rules(payload, distro):
-    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        entries = archive.infolist()
-        if len(entries) > 300000:
-            raise ValueError("OSV archive contains too many entries")
-        total = 0
-        for entry in entries:
-            if entry.is_dir() or not entry.filename.endswith(".json"):
-                continue
-            total += entry.file_size
-            if entry.file_size > 16 * 1024 * 1024 or total > 2 * 1024**3:
-                raise ValueError("OSV archive exceeds expansion limits")
-            with archive.open(entry) as stream:
-                raw = stream.read(16 * 1024 * 1024 + 1)
-            if len(raw) > 16 * 1024 * 1024:
-                raise ValueError("OSV entry exceeds size limit")
-            record = strict_json(raw)
-            if not isinstance(record, dict):
-                raise ValueError("Invalid OSV record")
-            yield from record_rules(record, distro)
+# Canonical's compressed tar export is substantially more compact than
+# a ZIP of individually compressed JSON records. Never extract files to disk.
+MAX_ENTRIES = 300000
+MAX_ENTRY = 64 * 1024 * 1024
+MAX_EXPANDED = 12 * 1024**3
+
+def archive_records(payload):
+    if payload.startswith(b"\xfd7zXZ\x00"):
+        with tarfile.open(fileobj=io.BytesIO(payload),mode="r|xz") as archive:
+            count=total=0
+            for entry in archive:
+                count+=1
+                total+=entry.size
+                if count>MAX_ENTRIES or total>MAX_EXPANDED or entry.size>MAX_ENTRY:
+                    raise ValueError("OSV archive exceeds expansion limits")
+                if not entry.isfile() or not entry.name.endswith(".json"):
+                    continue
+                stream=archive.extractfile(entry)
+                if stream is None:
+                    raise ValueError("Invalid OSV archive member")
+                with stream:
+                    yield stream.read(MAX_ENTRY+1)
+    else:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            entries=archive.infolist()
+            if len(entries)>MAX_ENTRIES:
+                raise ValueError("OSV archive contains too many entries")
+            total=0
+            for entry in entries:
+                if entry.is_dir():
+                    continue
+                total+=entry.file_size
+                if entry.file_size>MAX_ENTRY or total>MAX_EXPANDED:
+                    raise ValueError("OSV archive exceeds expansion limits")
+                if not entry.filename.endswith(".json"):
+                    continue
+                with archive.open(entry) as stream:
+                    yield stream.read(MAX_ENTRY+1)
+
+def archive_rules(payload,distro):
+    for raw in archive_records(payload):
+        if len(raw)>MAX_ENTRY:
+            raise ValueError("OSV entry exceeds size limit")
+        record=strict_json(raw)
+        if not isinstance(record,dict):
+            raise ValueError("Invalid OSV record")
+        yield from record_rules(record,distro)
 
 OSV_SOURCES = {"osv-" + distro:
     ("https://storage.googleapis.com/osv-vulnerabilities/" + quote(ecosystem, safe="") + "/all.zip",
      partial(archive_rules, distro=distro)) for distro, ecosystem in ECOSYSTEMS.items()}
+
+# Use Canonical's own OSV export for Ubuntu rather than the much larger
+# aggregated per-ecosystem ZIP. Existing snapshots remain immutable.
+OSV_SOURCES["osv-ubuntu"]=(
+    "https://security-metadata.canonical.com/osv/osv-all.tar.xz",
+    partial(archive_rules,distro="ubuntu"),
+)
