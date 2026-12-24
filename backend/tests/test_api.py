@@ -136,8 +136,8 @@ class APITests(unittest.TestCase):
             with Session(self.engine) as session,session.begin():
                 for revision in ("1","2"):
                     doc=example(revision=revision,tracking_id=self.name)
-                    doc["vulnerabilities"][0].update(cve=cve,release_date="2026-01-03T01:00:00+02:00",title="Test vulnerability")
-                    doc["vulnerabilities"][1].update(cve=fallback)
+                    doc.pop("product_tree",None)
+                    doc["vulnerabilities"]=[dict(cve=cve,release_date="2026-01-03T01:00:00+02:00",title="Test vulnerability"),dict(cve=fallback)]
                     store_document(session,provider,self.name,provider,json.dumps(doc).encode())
             with self.engine.begin() as conn:
                 sid=conn.execute(text("INSERT INTO linux_feed_snapshots(source,url,sha256,compressed_payload) VALUES (:s,:u,:h,:p) RETURNING id"),
