@@ -127,8 +127,13 @@ class APITests(unittest.TestCase):
         self.assertTrue(self.client.get(self.base+"/auth/me",headers=self.a).json()["must_change_password"])
         for path in ("/hosts","/overview","/users","/audit","/configuration/repositories","/openapi.json"):
             self.assertEqual(self.client.get(self.base+path,headers=self.a).status_code,403)
-        self.assertEqual(self.client.post(self.base+"/auth/password",headers=self.a,
-            json=dict(old_password=self.password,new_password="Administrator")).status_code,400)
+        for new,code,status in (("Administrator","password_default",400),
+                (self.password,"password_unchanged",400),("short","password_invalid",422)):
+            response=self.client.post(self.base+"/auth/password",headers=self.a,
+                json=dict(old_password=self.password,new_password=new))
+            self.assertEqual(response.status_code,status)
+            self.assertEqual(response.json()["code"],code)
+            self.assertNotIn(self.password,response.text)
         self.assertEqual(self.client.post(self.base+"/auth/password",headers=self.a,
             json=dict(old_password=self.password,new_password="new-test-password-only")).status_code,200)
         self.assertEqual(self.client.get(self.base+"/auth/me",headers=self.a).status_code,401)
