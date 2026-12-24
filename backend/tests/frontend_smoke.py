@@ -180,7 +180,7 @@ def main():
                     navigate(page,"Hosts")
                     expect(page.get_by_role("button",name="Request scan",exact=True).first).to_be_visible()
                     expect(page.get_by_role("button",name="Add host",exact=True)).to_have_count(0)
-                    navigate(page,"Account")
+                    navigate(page,"My account")
                     page.get_by_label("Current password",exact=True).fill(password)
                     page.get_by_label("New password",exact=True).fill("Administrator")
                     page.get_by_label("Confirm new password",exact=True).fill("Administrator")
