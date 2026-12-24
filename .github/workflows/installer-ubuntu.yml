@@ -52,6 +52,16 @@ jobs:
           sudo groupadd --system patchbeacon
           sudo useradd --system --gid patchbeacon --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin patchbeacon
           id patchbeacon > /tmp/patchbeacon-service-id
+      - name: Create a second private test interface and client network namespace
+        run: |
+          sudo ip netns add pb-client
+          sudo ip link add pb-test type veth peer name pb-peer
+          sudo ip addr add 192.168.253.1/24 dev pb-test
+          sudo ip link set pb-test up
+          sudo ip link set pb-peer netns pb-client
+          sudo ip -n pb-client addr add 192.168.253.2/24 dev pb-peer
+          sudo ip -n pb-client link set pb-peer up
+          sudo ip -n pb-client link set lo up
       - name: Install using native Ubuntu packages and systemd
         run: |
           # Explicit adoption must not modify the existing account.
@@ -64,12 +74,19 @@ jobs:
           pg_lsclusters --no-header | awk '$1==16 {print $1,$2,$3}' > /tmp/patchbeacon-after-pg16
           diff -u /tmp/patchbeacon-existing-pg16 /tmp/patchbeacon-after-pg16
           /usr/lib/postgresql/18/bin/psql --version
+      - name: Verify wildcard listener and HTTPS from a separate network namespace
+        run: |
+          sudo ss -H -ltn 'sport = :8443' | grep -F '0.0.0.0:8443'
+          sudo ss -H -ltn 'sport = :8765' | grep -F '127.0.0.1:8765'
+          cert=$(sudo awk '/^SSLCertificateFile / {gsub(/"/,"",$2);print $2}' /etc/patchbeacon/apache.conf)
+          sudo ip netns exec pb-client curl --noproxy '*' --cacert "$cert" -fsS --max-time 10 https://192.168.253.1:8443/api/v1/health
       - name: Verify default account and mandatory password change
         shell: bash
         run: |
           sudo python3 - <<'PY'
           import json, ssl, urllib.request, urllib.error, secrets
-          ctx=ssl.create_default_context(cafile="/etc/patchbeacon/tls/server.crt")
+          from pathlib import Path
+          ctx=ssl.create_default_context(cafile=next(line.split('"')[1] for line in Path("/etc/patchbeacon/apache.conf").read_text().splitlines() if line.startswith("SSLCertificateFile ")))
           opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ctx))
           base="https://localhost:8443/api/v1"
           def call(path, body=None, token=None, status=200):
@@ -108,7 +125,7 @@ jobs:
           from pathlib import Path
           p=Path("/run/patchbeacon-ci-password")
           try:
-              ctx=ssl.create_default_context(cafile="/etc/patchbeacon/tls/server.crt")
+              ctx=ssl.create_default_context(cafile=next(line.split('"')[1] for line in Path("/etc/patchbeacon/apache.conf").read_text().splitlines() if line.startswith("SSLCertificateFile ")))
               req=urllib.request.Request("https://localhost:8443/api/v1/auth/login",
                   data=json.dumps(dict(username="Admin",password=p.read_text())).encode(),
                   headers={"Content-Type":"application/json"})
@@ -126,6 +143,9 @@ jobs:
           finally:
               p.unlink(missing_ok=True)
           PY
+          cert=$(sudo awk '/^SSLCertificateFile / {gsub(/"/,"",$2);print $2}' /etc/patchbeacon/apache.conf)
+          status=$(sudo ip netns exec pb-client curl --noproxy '*' --cacert "$cert" -sS -o /dev/null -w '%{http_code}' --max-time 10 https://192.168.253.1:8443/api/v1/health)
+          test "$status" = 403
           sudo systemctl is-active patchbeacon-api.service patchbeacon-web.service
           sudo systemctl is-enabled patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer
       - name: Diagnostic service state on failure
