@@ -11,7 +11,9 @@ REPO=https://github.com/PatchBeacon/PatchBeacon.git
 SITE=$CONF/apache.conf
 MARKER=$CONF/.ubuntu-installer
 PORT=8443
-SERVER=localhost
+SERVER=""
+BIND_ADDRESS=""
+LOCAL_ONLY=0
 CIDRS=()
 CERT=""
 KEY=""
@@ -24,9 +26,11 @@ trap 'printf "\n[PatchBeacon] Failed at line %s. Inspect the error above. No dat
 usage(){
     cat <<'HELP'
 Usage: sudo bash install-ubuntu-24.04.sh [options]
-  --server-name NAME      TLS name / Apache ServerName (default localhost)
+  --server-name NAME      TLS name / Apache ServerName (default selected IPv4)
+  --bind-address IPv4     Override the default-route IPv4 address (private LAN)
+  --local-only            Listen only on loopback; use an SSH tunnel
   --port PORT             Dedicated HTTPS port (default 8443)
-  --allow-cidr IPv4/CIDR  Management subnet, repeatable; after password change only
+  --allow-cidr IPv4/CIDR  Management subnet, repeatable (default: connected LAN)
   --tls-cert FILE         Existing trusted PEM certificate/full chain
   --tls-key FILE          Matching private key (both options required together)
   --revision SHA          Install a specific reviewed Git commit (fresh install only)
@@ -34,7 +38,8 @@ Usage: sudo bash install-ubuntu-24.04.sh [options]
   --no-initial-import     Enable timers without explicitly starting feed imports
   --help                  Show help
 
-Default: local-only HTTPS; use an SSH tunnel to reach the initial login.
+Default: HTTPS on the private IPv4 default-route interface and loopback.
+The initial password is publicly known: install only on a trusted LAN.
 Re-running repairs the installer-managed deployment without resetting accounts,
 changing the checkout revision or replacing application configuration.
 Pass the same options on each run. Not an automatic release upgrader.
@@ -42,10 +47,11 @@ HELP
 }
 while (($#)); do
     case "$1" in
-      --server-name|--port|--allow-cidr|--tls-cert|--tls-key|--revision)
+      --server-name|--bind-address|--port|--allow-cidr|--tls-cert|--tls-key|--revision)
         (($#>=2)) || die "Missing argument for $1"
         case "$1" in
           --server-name) SERVER=$2;;
+          --bind-address) BIND_ADDRESS=$2;;
           --port) PORT=$2;;
           --allow-cidr) CIDRS+=("$2");;
           --tls-cert) CERT=$2;;
@@ -53,6 +59,7 @@ while (($#)); do
           --revision) REVISION=$2;;
         esac
         shift 2;;
+      --local-only) LOCAL_ONLY=1; shift;;
       --reuse-service-account) REUSE_SERVICE_ACCOUNT=1; shift;;
       --no-initial-import) IMPORT=0; shift;;
       --help|-h) usage; exit 0;;
@@ -66,7 +73,7 @@ done
 [[ $PORT =~ ^[0-9]{1,5}$ ]] || die "Invalid HTTPS port."
 PORT=$((10#$PORT))
 ((PORT>=1 && PORT<=65535 && PORT!=8765)) || die "Invalid or reserved HTTPS port."
-[[ $SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || die "Use a DNS name or IPv4 address."
+[[ -z $SERVER || $SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || die "Use a DNS name or IPv4 address."
 [[ -z $CERT && -z $KEY || -n $CERT && -n $KEY ]] || die "Supply both TLS files."
 [[ -z $REVISION || $REVISION =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "Invalid commit SHA."
 exec 9>/run/lock/patchbeacon-install.lock
@@ -183,6 +190,53 @@ python3 -c 'import sys; assert sys.version_info >= (3,11)'
 for cmd in git python3 psql pg_lsclusters apache2ctl gpg ssh rpm rpmkeys curl openssl; do
     command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
 done
+# Determine the source address on the preferred IPv4 default-route interface.
+# Route lookup is local to the kernel; no packets are sent to the probe address.
+BIND=127.0.0.1
+LAN_CIDR=""
+if ((LOCAL_ONLY)); then
+    (("${#CIDRS[@]}"==0)) && [[ -z $BIND_ADDRESS ]] || die "--local-only conflicts with network options."
+else
+    selection=$(python3 - "$BIND_ADDRESS" <<'PY'
+import ipaddress, json, subprocess, sys
+def ip(*args):
+    return json.loads(subprocess.check_output(["ip","-j","-4",*args],text=True))
+explicit=sys.argv[1]
+if explicit:
+    wanted=ipaddress.IPv4Address(explicit)
+    interfaces=ip("addr","show","scope","global")
+else:
+    routes=[r for r in ip("route","show","default") if r.get("dev") and r["dev"]!="lo"]
+    if not routes:
+        raise SystemExit("No IPv4 default route; use --bind-address or --local-only.")
+    route=min(routes,key=lambda r:r.get("metric",0))
+    dev=route["dev"]
+    source=route.get("prefsrc")
+    if not source:
+        lookup=ip("route","get","1.1.1.1","oif",dev)
+        source=lookup[0].get("prefsrc") if lookup else None
+    if not source:
+        raise SystemExit("No usable default-route source address; use --bind-address.")
+    wanted=ipaddress.IPv4Address(source)
+    interfaces=ip("addr","show","dev",dev,"scope","global")
+for interface in interfaces:
+    for addr in interface.get("addr_info",[]):
+        if addr.get("family")=="inet" and addr.get("local")==str(wanted):
+            network=ipaddress.IPv4Network(f"{wanted}/{addr['prefixlen']}",strict=False)
+            private=[ipaddress.IPv4Network(x) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
+            if not any(network.subnet_of(p) for p in private):
+                raise SystemExit("Automatic LAN access requires an RFC1918 IPv4 subnet; use --local-only or select a private --bind-address.")
+            print(wanted,network,interface["ifname"])
+            sys.exit(0)
+raise SystemExit("Selected IPv4 address is not assigned to a local interface.")
+PY
+    ) || die "Unable to determine safe LAN listener."
+    read -r BIND LAN_CIDR IFACE <<<"$selection"
+    if (("${#CIDRS[@]}"==0)); then CIDRS=("$LAN_CIDR"); fi
+    log "Network interface: $IFACE ($BIND); management network: ${CIDRS[*]}"
+fi
+if [[ -z $SERVER ]]; then SERVER=$BIND; if ((LOCAL_ONLY)); then SERVER=localhost; fi; fi
+
 python3 - "$SERVER" "${CIDRS[@]}" <<'PY'
 import ipaddress, re, sys
 if not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",p) for p in sys.argv[1].split(".")):
@@ -348,15 +402,24 @@ finally:
     engine.dispose()
 PY
 )
-if (("${#CIDRS[@]}")) && [[ $pending == yes ]]; then
-    log "Initial password has not been changed; remote exposure refused. Continuing locally."
-    CIDRS=()
+if ((!LOCAL_ONLY)) && [[ $pending == yes ]]; then
+    log "WARNING: the initial administrator password is publicly known. Change it immediately on this trusted LAN."
+    # While the initial password remains, never allow routed management networks.
+    python3 - "$LAN_CIDR" "${CIDRS[@]}" <<'PY'
+import ipaddress,sys
+lan=ipaddress.IPv4Network(sys.argv[1])
+if any(not ipaddress.IPv4Network(c).subnet_of(lan) for c in sys.argv[2:]):
+    raise SystemExit("Initial password pending: restrict --allow-cidr to the connected LAN, or use --local-only.")
+PY
 fi
 log "Installing systemd services"
 for unit in patchbeacon-sync.service patchbeacon-sync.timer patchbeacon-linux-sync.service patchbeacon-linux-sync.timer \
             patchbeacon-host-scan.service patchbeacon-host-scan.timer patchbeacon-notification.service patchbeacon-notification.timer patchbeacon-api.service patchbeacon-web.service; do
     install -m 0644 "$APP/deploy/systemd/$unit" "/etc/systemd/system/$unit"
 done
+install -d -m 0755 /etc/systemd/system/patchbeacon-web.service.d
+printf '[Unit]\nWants=network-online.target\nAfter=network-online.target\n' > /etc/systemd/system/patchbeacon-web.service.d/10-network-online.conf
+chmod 0644 /etc/systemd/system/patchbeacon-web.service.d/10-network-online.conf
 systemctl daemon-reload
 systemctl enable --now patchbeacon-api.service
 for i in {1..30}; do
@@ -372,15 +435,21 @@ for f in "$APP"/frontend/assets/*; do
     [[ -f $f && ! -L $f ]] || die "Unexpected frontend asset."
     install -m 0644 "$f" "$WEB/assets/"
 done
+GENERATED_CERT=0
 if [[ -z $CERT ]]; then
+    GENERATED_CERT=1
     install -d -m 0700 -o root -g root "$CONF/tls"
-    CERT=$CONF/tls/server.crt; KEY=$CONF/tls/server.key
+    san=DNS:localhost,IP:127.0.0.1
+    if [[ $BIND != 127.0.0.1 ]]; then san+=,IP:$BIND; fi
+    if [[ $SERVER != localhost && $SERVER != "$BIND" && $SERVER != 127.0.0.1 ]]; then
+        if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then san+=,IP:$SERVER
+        else san+=,DNS:$SERVER; fi
+    fi
+    # Distinct filenames for each SAN set preserve old certificates and keys
+    # when upgrading an existing localhost-only installation.
+    cert_id=$(printf '%s' "$san" | sha256sum | cut -c1-24)
+    CERT=$CONF/tls/server-$cert_id.crt; KEY=$CONF/tls/server-$cert_id.key
     if [[ ! -e $CERT && ! -e $KEY ]]; then
-        san=DNS:localhost,IP:127.0.0.1
-        if [[ $SERVER != localhost ]]; then
-            if python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$SERVER" 2>/dev/null; then san+=,IP:$SERVER
-            else san+=,DNS:$SERVER; fi
-        fi
         openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$SERVER" \
             -addext "subjectAltName=$san" -keyout "$KEY" -out "$CERT"
         chmod 0600 "$KEY"; chmod 0644 "$CERT"
@@ -402,8 +471,6 @@ if ss -H -ltn "sport = :$PORT" | grep -q .; then die "HTTPS port in use; choose 
 if [[ -f $SITE ]]; then
     grep -qx '# Managed by PatchBeacon Ubuntu installer' "$SITE" || die "Refusing to overwrite unmanaged Apache configuration."
 fi
-bind=127.0.0.1
-if (("${#CIDRS[@]}")); then bind=0.0.0.0; fi
 tmp=$(mktemp "$CONF/.apache.XXXXXXXX")
 {
     printf '# Managed by PatchBeacon Ubuntu installer\n'
@@ -435,7 +502,12 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
     Require all denied
 </Directory>
 APACHE
-    printf 'Listen %s:%s https\n<VirtualHost %s:%s>\n' "$bind" "$PORT" "$bind" "$PORT"
+    printf 'Listen 127.0.0.1:%s https\n' "$PORT"
+    if [[ $BIND != 127.0.0.1 ]]; then
+        printf 'Listen %s:%s https\n<VirtualHost 127.0.0.1:%s %s:%s>\n' "$BIND" "$PORT" "$PORT" "$BIND" "$PORT"
+    else
+        printf '<VirtualHost 127.0.0.1:%s>\n' "$PORT"
+    fi
     printf 'ServerName %s\nSSLEngine on\nSSLCertificateFile "%s"\nSSLCertificateKeyFile "%s"\n' "$SERVER" "$CERT" "$KEY"
     cat "$APP/deploy/apache/patchbeacon-web.example.conf"
     printf '\n<Location "/">\n    <RequireAny>\n        Require local\n'
@@ -459,8 +531,8 @@ if ! systemctl enable --now patchbeacon-web.service; then
     die "Dedicated Apache instance failed; inspect journalctl -u patchbeacon-web."
 fi
 # Verify TLS; never disable certificate checks.
-curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:127.0.0.1" -fsS --max-time 10)
-if [[ $CERT == "$CONF/tls/server.crt" ]]; then curl_args+=(--cacert "$CERT"); fi
+curl_args=(--noproxy '*' --resolve "$SERVER:$PORT:$BIND" -fsS --max-time 10)
+if ((GENERATED_CERT)); then curl_args+=(--cacert "$CERT"); fi
 for i in {1..20}; do
     if curl "${curl_args[@]}" "https://$SERVER:$PORT/api/v1/health" >/dev/null; then break; fi
     sleep 1
@@ -486,8 +558,11 @@ printf '  URL: https://%s:%s/\n  Source revision: %s\n  Config: %s/config.toml\n
 if [[ $pending == yes ]]; then
     printf '  Initial web account: Admin / Administrator\n  Change password at first login. Existing accounts were not reset.\n'
 fi
-if (("${#CIDRS[@]}"==0)); then
+if ((LOCAL_ONLY)); then
     printf '  Local-only HTTPS. From your workstation, use:\n    ssh -L %s:127.0.0.1:%s YOUR_SSH_USER@SERVER\n  Open https://%s:%s/ using the tunnel (resolve the name locally if needed).\n' "$PORT" "$PORT" "$SERVER" "$PORT"
+fi
+if ((!LOCAL_ONLY)); then
+    printf '  Listening on: %s:%s (and loopback)\n  Allowed network(s): %s\n' "$BIND" "$PORT" "${CIDRS[*]}"
 fi
 printf '  TLS certificate: %s\n  Verify its fingerprint before trusting a self-signed certificate.\n' "$CERT"
 openssl x509 -in "$CERT" -noout -fingerprint -sha256
