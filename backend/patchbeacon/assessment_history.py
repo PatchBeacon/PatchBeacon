@@ -5,6 +5,7 @@ import re
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .linux_assessment import assess_snapshot
+from .scan_diagnostics import saved_reasons
 
 STATUSES = ("VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN")
 
@@ -88,9 +89,13 @@ def history(engine,host_key,*,limit=50,offset=0):
         if not exists:
             raise ValueError("Unknown host")
         scans=[dict(r) for r in conn.execute(text("""
-            SELECT id,started_at,finished_at,trigger,status,stage,error_code,snapshot_id
-            FROM host_scan_runs WHERE host_key=:host ORDER BY id DESC LIMIT :limit OFFSET :offset
+            SELECT r.id,r.started_at,r.finished_at,r.trigger,r.status,r.stage,r.error_code,r.snapshot_id,
+                CASE WHEN r.status='PARTIAL' THEN a.summary END AS diagnostic_summary,a.status_counts AS diagnostic_counts
+            FROM host_scan_runs r LEFT JOIN host_assessments a ON a.scan_run_id=r.id
+            WHERE r.host_key=:host ORDER BY r.id DESC LIMIT :limit OFFSET :offset
         """),params).mappings()]
+        for scan in scans:
+            scan["partial_reasons"]=saved_reasons(scan["status"],scan.pop("diagnostic_summary"),scan.pop("diagnostic_counts"))
         assessments=[dict(r) for r in conn.execute(text("""
             SELECT id,snapshot_id,scan_run_id,assessed_at,status_counts,finding_count,
                    summary->>'distribution' AS distribution,summary->>'release' AS release,

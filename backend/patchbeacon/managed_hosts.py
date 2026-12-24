@@ -24,6 +24,7 @@ from .linux_assessment import assess_snapshot
 from .assessment_history import persist_assessment
 from .notification_events import record_events
 from .release_policy import supported_release
+from .scan_diagnostics import partial_reasons, saved_reasons
 
 LOG=logging.getLogger(__name__)
 # Dedicated session lock, distinct from feed synchronization locks.
@@ -176,22 +177,28 @@ def set_enabled(engine,host_key,enabled,*,actor=None):
 
 def list_hosts(engine,*,limit=None,offset=0):
     with engine.connect() as conn:
-        return [dict(row) for row in conn.execute(text("""
+        rows=[dict(row) for row in conn.execute(text("""
             SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
                 h.auth_method,h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
                 r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
                 r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
                 i.id AS latest_inventory_id,
-                a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at
+                a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at,
+                CASE WHEN r.status='PARTIAL' THEN sr.summary END AS diagnostic_summary,
+                sr.status_counts AS diagnostic_counts
             FROM managed_hosts h
             LEFT JOIN LATERAL (SELECT id,status,finished_at,snapshot_id FROM host_scan_runs
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
+            LEFT JOIN host_assessments sr ON sr.scan_run_id=r.id
             LEFT JOIN LATERAL (SELECT id,status_counts,assessed_at FROM host_assessments
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
             LEFT JOIN LATERAL (SELECT id FROM linux_inventory_snapshots
                 WHERE host_key=h.host_key ORDER BY collected_at DESC,id DESC LIMIT 1) i ON true
             ORDER BY h.host_key LIMIT :limit OFFSET :offset
         """),dict(limit=limit,offset=offset)).mappings()]
+    for row in rows:
+        row["partial_reasons"]=saved_reasons(row["last_status"],row.pop("diagnostic_summary"),row.pop("diagnostic_counts"))
+    return rows
 
 def recover_abandoned(conn,host_key):
     # Only called under the scheduler lock. A prior process may have died
@@ -249,26 +256,7 @@ def collect_managed(host,settings):
 
 def scan_status(report):
     """Completed processing does not mean complete vulnerability coverage."""
-    distro=report["distribution"]
-    if distro in ("debian","arch"):
-        names=(distro,)
-    elif distro=="fedora":
-        names=("fedora-"+report["release"]+"-",)
-    elif distro in ("kali","manjaro"):
-        names=()
-    else:
-        names=("osv-"+distro,)
-    scope_sources=set(report.get("scope_rule_sources",[]))
-    has_feed=any(f["recently_checked"] and f["source"] in scope_sources and any(f["source"]==n or (n.endswith("-") and f["source"].startswith(n))
-        for n in names) for f in report["feed_versions"])
-    observation=report.get("repository_observation")
-    unverified_live=bool(observation and observation.get("mode")=="cache_and_live" and any(
-        r.get("enabled") is True and r.get("kind")!="deb-src" and r.get("live_index_status")!="FETCHED"
-        for r in observation.get("repositories",[])))
-    if (not has_feed or unverified_live or any(f["status"]=="UNKNOWN" for f in report["findings"])
-            or observation is None or observation.get("issues")):
-        return "PARTIAL"
-    return "COMPLETED"
+    return "PARTIAL" if partial_reasons(report) else "COMPLETED"
 
 def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
     rid,config=claim(conn,host,trigger)
@@ -286,12 +274,14 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
         stage="assessment"
         report=assess_snapshot(engine,snapshot_id,upstream_release=config.upstream_release)
         stage="persist_assessment"
-        status=scan_status(report)
+        reasons=partial_reasons(report)
+        status="PARTIAL" if reasons else "COMPLETED"
+        report["partial_reasons"]=reasons
         with conn.begin():
             aid=persist_assessment(conn,report,scan_run_id=rid)
             events=record_events(conn,aid,config.host_key,report)
             finish(conn,rid,config,status,"done")
-        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events)
+        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events,partial_reasons=reasons)
     except Exception as exc:
         # Never expose credentials, command lines or remote output in history.
         code=type(exc).__name__

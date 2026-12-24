@@ -44,6 +44,21 @@ class HostValidationTests(unittest.TestCase):
             repositories=[dict(enabled=True,live_index_status="NO_APPROVED_POLICY")])
         self.assertEqual(scan_status(report),"PARTIAL")
 
+    def test_partial_reasons_include_precise_conditions(self):
+        from patchbeacon.scan_diagnostics import partial_reasons, saved_reasons
+        report=dict(distribution="ubuntu",release="26.04",scope_rule_sources=["osv-ubuntu"],
+            feed_versions=[dict(source="osv-ubuntu",recently_checked=False,checked_at="2026-01-01")],
+            findings=[dict(status="UNKNOWN",reason="origin_unverified")],
+            repository_observation=dict(mode="cache_and_live",issues=["apt_failed"],repositories=[
+                dict(id="test",enabled=True,kind="deb",live_index_status="NO_APPROVED_POLICY"),
+                dict(id="source",enabled=True,kind="deb-src")]))
+        reasons=partial_reasons(report)
+        self.assertEqual({r["code"] for r in reasons},{"feed_stale","unknown_findings","repository_issues","repository_unverified"})
+        self.assertEqual(next(r for r in reasons if r["code"]=="repository_unverified")["count"],1)
+        self.assertEqual(saved_reasons("PARTIAL",dict(report,partial_reasons=reasons),{}),reasons)
+        self.assertEqual(saved_reasons("PARTIAL",None,{}),[dict(code="historical_details_missing")])
+        self.assertEqual(saved_reasons("COMPLETED",report,{}),[])
+
     def test_deadline_kills_local_process_group(self):
         with tempfile.TemporaryDirectory() as temp:
             marker=Path(temp)/"survived"
@@ -213,6 +228,8 @@ with psycopg.connect(url,application_name="patchbeacon-scan-"+str(d["run_id"])) 
         self.assertEqual(scan_hosts(self.engine,self.settings,collector=self.collector),[])
         state=next(h for h in list_hosts(self.engine) if h["host_key"]==self.name)
         self.assertEqual(state["last_assessment_id"],first["assessment_id"])
+        self.assertTrue(state["partial_reasons"])
+        self.assertEqual(history(self.engine,self.name)["scan_runs"][0]["partial_reasons"],state["partial_reasons"])
         self.assertGreater(state["next_scan_at"],datetime.now(timezone.utc)+timedelta(minutes=29))
         self.due()
         set_enabled(self.engine,self.name,False)
