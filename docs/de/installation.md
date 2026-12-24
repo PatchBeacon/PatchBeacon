@@ -87,4 +87,4 @@ Für die REST-API nach Migration 0012 die neuen Python-Abhängigkeiten installie
 
 Das native Apache-Frontend gemäß [Weboberfläche](web-interface.md) installieren. Nur den Ordner frontend veröffentlichen und patchbeacon-web.example.conf statt des reinen API-Proxy-Ausschnitts verwenden.
 
-Für eine Neuinstallation auf Ubuntu Server 26.04 steht der [automatische Installer](ubuntu-installer.md) zur Verfügung.
+Für eine Neuinstallation auf Ubuntu Server 24.04 oder 26.04 steht der [automatische Installer](ubuntu-installer.md) zur Verfügung.
