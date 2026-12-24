@@ -78,7 +78,7 @@ fi
 # Ubuntu 24.04 ships PostgreSQL 16. Use PGDG for 18 only if needed.
 # Preserve existing APT source configuration, and pin the official key
 # fingerprint before allowing the new repository to sign packages.
-installed(){ [[ $(dpkg-query -W -f='{db:Status-Status}' "$1" 2>/dev/null || true) == installed ]]; }
+installed(){ [[ $(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true) == installed ]]; }
 candidate(){ apt-cache policy "$1" | awk '/Candidate:/ {print $2}'; }
 pgdg_setup(){
     if installed postgresql-18 && installed postgresql-client-18; then
@@ -139,10 +139,10 @@ Components: main
 Architectures: $arch
 Signed-By: $key
 EOF
-    # Prefer Ubuntu versions for unrelated packages. Explicit PG18 packages
-    # and versioned dependencies unavailable in Ubuntu remain installable.
+    # Prefer Ubuntu versions for unrelated packages. PG18 and its shared
+    # client/cluster-management dependencies must be mutually compatible.
     cat >"$pin" <<'EOF'
-Package: postgresql-18 postgresql-client-18
+Package: postgresql-18 postgresql-client-18 postgresql-common postgresql-client-common libpq5 libpq-dev
 Pin: release n=noble-pgdg
 Pin-Priority: 500
 
