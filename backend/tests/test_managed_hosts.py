@@ -219,6 +219,13 @@ with psycopg.connect(url,application_name="patchbeacon-scan-"+str(d["run_id"])) 
                 {"a":"patchbeacon-scan-"+str(result["run_id"])}).scalar_one()
         self.assertEqual(active,0)
 
+    def test_live_worker_real_process_empty_repository_list(self):
+        from patchbeacon.managed_hosts import bounded_live
+        result=bounded_live(self.inventory,self.host,self.settings,None,15)
+        self.assertEqual(result.repository_report.mode,"cache_and_live")
+        self.assertEqual(result.repository_report.issues,[])
+        self.assertIsNot(result.repository_report,self.inventory.repository_report)
+
     def test_live_timeout_preserves_inventory_and_assessment(self):
         from patchbeacon.managed_hosts import bounded_live
         report=self.inventory.repository_report
