@@ -80,8 +80,8 @@ class LinuxStorageTests(unittest.TestCase):
         def add_host(key,enabled=True):
             with engine.begin() as conn:
                 conn.execute(text("""
-                    INSERT INTO managed_hosts(host_key,hostname,username,identity_file,known_hosts,enabled)
-                    VALUES (:key,'example.org','monitor','fixture','fixture',:enabled)
+                    INSERT INTO managed_hosts(host_key,hostname,username,identity_file,known_hosts,enabled,port,interval_minutes)
+                    VALUES (:key,'example.org','monitor','fixture','fixture',:enabled,22,30)
                 """),dict(key=key,enabled=enabled))
         def inv(key,release):
             return save_inventory(engine,key,Inventory(detect_distribution("ID=ubuntu\nVERSION_ID="+release),
