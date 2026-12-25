@@ -27,6 +27,8 @@ def required_scopes(hosts):
             and supported_release(h["distribution"],h["release"])}
 
 def source_scopes(name,scopes):
+    if name=="vex-ubuntu":
+        return {(d,r) for d,r in scopes if d=="ubuntu"}
     if name.startswith("osv-"):
         distro=name[4:]
         return {(d,r) for d,r in scopes if d==distro}

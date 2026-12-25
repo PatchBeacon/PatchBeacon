@@ -7,6 +7,7 @@ from .linux_inventory import Distribution, Package
 from .release_policy import require_supported, supported_release
 from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
+from .ubuntu_vex import lookup_key
 from .package_matching import evaluate, version_match_detail, Rule, Finding, Status, FixAvailability
 
 def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None):
@@ -33,6 +34,26 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         total = conn.execute(text("""
             SELECT count(*) FROM linux_inventory_packages WHERE snapshot_id=:id
         """), {"id": snapshot_id}).scalar_one()
+        vex={}
+        if distro.id=="ubuntu":
+            # Use only an exact installed source-version and vendor channel.
+            for v in conn.execute(text("""
+                SELECT p.ordinal,r.rule,r.details,s.checked_at,r.snapshot_id,r.id
+                FROM linux_inventory_packages p
+                JOIN linux_package_rules r ON r.distribution='ubuntu'
+                    AND r.release=:release AND r.package_kind='source'
+                    AND r.package=p.source_name AND r.source='vex-ubuntu'
+                    AND r.rule->>'observed_affected_version'=p.source_version
+                JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+                WHERE p.snapshot_id=:id AND s.checked_at BETWEEN :old AND :future
+            """),dict(release=distro.release,id=snapshot_id,old=now-timedelta(hours=24),
+                      future=now+timedelta(minutes=5))).mappings():
+                vr=Rule(**v["rule"])
+                key=lookup_key(v["ordinal"],vr)
+                if key:
+                    vex.setdefault(key,[]).append(dict(state=vr.state,source="vex-ubuntu",
+                        snapshot_id=v["snapshot_id"],rule_id=v["id"],
+                        checked_at=v["checked_at"].isoformat(),details=v["details"]))
         matches = conn.execute(text("""
             SELECT p.ordinal, p.name, p.version, p.architecture, p.source_name,
                    p.source_version, p.vendor, r.rule, s.checked_at, s.source,
@@ -44,7 +65,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
               AND ((r.package_kind='binary' AND r.package=p.name)
                 OR (r.package_kind='source' AND r.package=p.source_name))
             JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
-            WHERE p.snapshot_id=:id
+            WHERE p.snapshot_id=:id AND r.source<>'vex-ubuntu'
             ORDER BY p.ordinal, r.cve, r.id
         """), dict(distribution=distro.id, release=distro.release, id=snapshot_id, parent=parent, parent_release=parent_release)).mappings()
         findings = []
@@ -73,11 +94,14 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     candidate_scope_verified=proof.get(rule.package_kind + "_candidate_scope_verified") is True,
                     repository_checked=proof.get("repository_checked") is True,
                     verified_scopes=tuple(scopes))
+            vendor_observations=vex.get(lookup_key(ordinal,rule),[]) if not rule.fixed_version else []
+            vendor_states={item["state"] for item in vendor_observations}
+            vendor_state=next(iter(vendor_states)) if len(vendor_states)==1 else None
             comparison,comparison_reason="VERSION_UNDETERMINED","vendor_feed_not_recently_checked"
             if rule.distribution!=distro.id:
                 comparison_reason="upstream_candidate_only"
             elif now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5):
-                comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family))
+                comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family),vendor_state=vendor_state)
             repository = intelligence.inspect(package, rule)
             if now - row["checked_at"] > timedelta(hours=24):
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
@@ -86,7 +110,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
                 feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
                 rule_id=row["rule_id"], rule=asdict(rule),
-                fixed_version=rule.fixed_version, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
+                fixed_version=rule.fixed_version, vendor_status_evidence=vendor_observations, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
         feed_versions = [dict(source=r["source"],snapshot_id=r["snapshot_id"],checked_at=r["checked_at"].isoformat(),
                               sha256=r["sha256"],recently_checked=now-timedelta(hours=24)<=r["checked_at"]<=now+timedelta(minutes=5))
                          for r in conn.execute(text("""

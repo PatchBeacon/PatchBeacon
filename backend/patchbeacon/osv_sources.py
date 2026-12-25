@@ -202,3 +202,7 @@ OSV_SOURCES["osv-ubuntu"]=(
     "https://security-metadata.canonical.com/osv/osv-all.tar.xz",
     partial(archive_rules,distro="ubuntu"),
 )
+
+# Supplemental status feed; OSV remains authoritative for fix boundaries.
+from .ubuntu_vex import URL as VEX_URL, archive_rules as vex_archive_rules
+OSV_SOURCES["vex-ubuntu"]=(VEX_URL,vex_archive_rules)

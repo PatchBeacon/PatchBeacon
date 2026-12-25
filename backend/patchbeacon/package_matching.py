@@ -96,9 +96,48 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
         return Finding(Status.UNKNOWN, unknown, "version_comparison_failed")
 
 
-def version_match_detail(distro,package,rule,compare):
+VENDOR_STATES={
+    "under_investigation":("VENDOR_INVESTIGATING","vendor_investigating"),
+    "no_fix":("NO_FIX_AVAILABLE","vendor_no_fix"),
+    "deferred":("FIX_DEFERRED","vendor_fix_deferred"),
+    "will_not_fix":("WILL_NOT_FIX","vendor_will_not_fix"),
+    "work_in_progress":("FIX_IN_PROGRESS","vendor_fix_in_progress"),
+}
+VERSION_MATCHES=("FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
+                 *(value[0] for value in VENDOR_STATES.values()))
+
+def version_match_detail(distro,package,rule,compare,*,vendor_state=None):
     """Return conditional version status and a specific reason, not proof."""
     if not rule.fixed_version:
+        # Validate scope and package identity before interpreting missing fixes.
+        release=distro.release.split(".",1)[0] if rule.release_scope=="major" else distro.release
+        if rule.release_scope not in ("major","exact") or distro.id!=rule.distribution or release!=rule.release:
+            return "VERSION_UNDETERMINED","distribution_scope_mismatch"
+        if rule.variant and rule.variant!=distro.variant:
+            return "VERSION_UNDETERMINED","distribution_variant_mismatch"
+        if rule.architecture and rule.architecture!=package.architecture:
+            return "VERSION_UNDETERMINED","architecture_mismatch"
+        if rule.package_kind=="source" and distro.family=="deb":
+            name,installed=package.source_name,package.source_version
+        elif rule.package_kind=="binary":
+            name,installed=package.name,package.version
+        else:
+            return "VERSION_UNDETERMINED","unsupported_package_scope"
+        if not installed:
+            return "VERSION_UNDETERMINED","installed_source_version_missing" if rule.package_kind=="source" else "installed_version_missing"
+        if name!=rule.package:
+            return "VERSION_UNDETERMINED","package_scope_mismatch"
+        if vendor_state in VENDOR_STATES:
+            return VENDOR_STATES[vendor_state]
+        if rule.state=="affected" and rule.scope_verified:
+            try:
+                if not rule.observed_affected_version or compare(installed,rule.observed_affected_version)==0:
+                    return VENDOR_STATES["no_fix"]
+            except (ValueError,OSError,RuntimeError):
+                return "VERSION_UNDETERMINED","version_comparison_failed"
+            return "VERSION_UNDETERMINED","outside_observed_affected_version"
+        if rule.state=="unknown":
+            return "VENDOR_STATUS_UNCLEAR","vendor_status_unavailable"
         return "VERSION_UNDETERMINED","no_fixed_version"
     if rule.state not in ("fixed","affected"):
         return "VERSION_UNDETERMINED","vendor_status_unknown"

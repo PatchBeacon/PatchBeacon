@@ -29,7 +29,7 @@ MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 SAFE_ERRORS = {
     'Response exceeds configured safety limit','OSV archive exceeds expansion limits',
     'OSV archive contains too many entries','OSV entry exceeds size limit',
-    'Invalid OSV archive member','Invalid OSV record','Vendor feed contains no usable rules',
+    'Invalid OSV archive member','Invalid OSV record','Invalid VEX record','Vendor feed contains no usable rules',
     'Duplicate JSON key','Non-standard JSON number','Non-public destination rejected',
     'No public destination found','Unexpected 304','Invalid public HTTPS URL','Too many redirects',
 }
@@ -121,7 +121,7 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
         else:
             data = response.content if archive else strict_json(response.content)
             # OSV can skip unrelated affected-package entries before expanding rules.
-            parsed=parser(data,scopes=scopes) if managed and name.startswith('osv-') else parser(data)
+            parsed=parser(data,scopes=scopes) if managed and (name.startswith('osv-') or name=='vex-ubuntu') else parser(data)
             rows = (item for item in parsed if supported_release(item.rule.distribution,
                 item.rule.release, variant=item.rule.variant or "")
                 and (scopes is None or rule_needed(item.rule,scopes)))
