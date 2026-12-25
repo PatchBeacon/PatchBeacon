@@ -111,6 +111,7 @@ class APITests(unittest.TestCase):
                 self.assertEqual(conn.execute(text("SELECT count(*) FROM api_audit WHERE actor=:a AND action LIKE 'repository_trust_%'"),{"a":self.admin}).scalar_one(),3)
         finally:
             with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id IN (SELECT id FROM linux_inventory_snapshots WHERE host_key=:h)"),{"h":self.host})
                 conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE host_key=:h"),{"h":self.host})
 
     def test_role_matrix_queue_and_history(self):
