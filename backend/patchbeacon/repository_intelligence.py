@@ -111,11 +111,13 @@ class RepositoryIntelligence:
                 continue
             configs = self.repos.get(row["repository_id"], [])
             enabled = bool(configs) and all(c.get("enabled") is True for c in configs)
-            decisions={c.get("manual_trust","automatic") for c in configs}
+            decisions={c.get("manual_trust","trusted") for c in configs}
             if "untrusted" in decisions:
                 continue
             manual="trusted" if enabled and decisions=={"trusted"} else "automatic"
-            yield dict(row, configured_enabled=enabled,manual_trust=manual,
+            trust_source=("administrator" if any(c.get("manual_trust_source")=="administrator" for c in configs)
+                          else "default") if manual=="trusted" else "unresolved"
+            yield dict(row, configured_enabled=enabled,manual_trust=manual,manual_trust_source=trust_source,
                        origin_hints=sorted({c.get("origin_hint","UNKNOWN_OR_LOCAL") for c in configs}))
 
     def installed_origins(self, package):
@@ -171,9 +173,11 @@ class RepositoryIntelligence:
             verified = [r for r in found if r.get("observation")=="live" and r.get("artifact_status")=="VERIFIED"
                         and r.get("configured_enabled")]
             live = [r for r in found if r.get("observation")=="live"]
-            manual=[r for r in found if r["manual_trust"]=="trusted"]
+            manual=[r for r in found if r["manual_trust"]=="trusted" and r["manual_trust_source"]=="administrator"]
+            accepted=[r for r in found if r["manual_trust"]=="trusted"]
             status = ("VERIFIED_PACKAGE_AVAILABLE" if verified else "FIX_VERSION_IN_LIVE_INDEX" if live else
-                      "FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE" if manual else "FIX_VERSION_IN_CACHE")
+                      "FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE" if manual else
+                      "FIX_VERSION_IN_TRUSTED_CACHE" if accepted else "FIX_VERSION_IN_CACHE")
             return dict(status=status,reason="version_matches_only",
                         matching_candidates=found)
         if comparable and not self.report["issues"]:

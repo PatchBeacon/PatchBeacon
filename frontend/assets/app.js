@@ -319,15 +319,15 @@ async function repoReport(snapshotId){
       x.id,pill(x.enabled===true?"enabled":x.enabled===false?"disabled":"UNKNOWN"),
       el("div",{},endpointText(x),el("div",{class:"muted"},[x.suite,x.component].filter(Boolean).join(" "))),
       pill(x.origin_hint),pill(x.live_index_status||(r.mode==="cache_only"?"REPO_LIVE_NOT_REQUESTED":"UNKNOWN")),dash(x.live_trust_source),
-      el("div",{},pill("manual_trust_"+(x.manual_trust||"automatic")),
-        x.manual_trust_actor?el("div",{class:"muted"},x.manual_trust_actor+" · "+date(x.manual_trust_changed_at)):null,
+      el("div",{},pill("manual_trust_"+(x.manual_trust||"trusted")),
+        x.manual_trust_actor?el("div",{class:"muted"},x.manual_trust_actor+" · "+date(x.manual_trust_changed_at)):el("div",{class:"muted"},t("manual_trust_default")),
         admin()&&x.manual_trust_editable?button("edit_repository_trust",()=>repositoryTrustForm(snapshotId,x)):null),
       technical(x)]))));
   }
   const decisions=new Map();
   for(const repo of rows){
     if(!decisions.has(repo.id))decisions.set(repo.id,new Set());
-    decisions.get(repo.id).add(repo.manual_trust||"automatic");
+    decisions.get(repo.id).add(repo.manual_trust||"trusted");
   }
   function candidateDecision(id){
     const choices=decisions.get(id);
@@ -349,7 +349,7 @@ async function repoReport(snapshotId){
 }
 function repositoryTrustForm(snapshotId,repo){
   const form=formBox([
-    field("decision","manual_trust",repo.manual_trust||"automatic",{options:[["automatic","manual_trust_automatic"],["trusted","manual_trust_trusted"],["untrusted","manual_trust_untrusted"]]}),
+    field("decision","manual_trust",repo.manual_trust==="untrusted"?"untrusted":"trusted",{options:[["trusted","manual_trust_trusted"],["untrusted","manual_trust_untrusted"]]}),
     field("confirm","manual_trust_confirm",false,{type:"checkbox",required:true})
   ],async f=>{
     if(!checked(f,"confirm"))throw new Error(t("manual_trust_confirm"));

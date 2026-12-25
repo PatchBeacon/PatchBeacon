@@ -43,7 +43,7 @@ class LinuxStorageTests(unittest.TestCase):
             automatic = assess_snapshot(engine, snapshot)["findings"][0]
             self.assertEqual(automatic["status"], "UNKNOWN")
             self.assertEqual(automatic["repository_fix"], "UNKNOWN")
-            self.assertEqual(automatic["repository_intelligence"]["status"], "FIX_VERSION_IN_CACHE")
+            self.assertEqual(automatic["repository_intelligence"]["status"], "FIX_VERSION_IN_TRUSTED_CACHE")
             self.assertEqual(automatic["repository_intelligence"]["matching_candidates"][0]["repository_id"], "test-external")
             result = assess_snapshot(engine, snapshot, {"0": {"origin_verified": True,
                 "repository_checked": True, "source_candidate_scope_verified": True,

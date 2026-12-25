@@ -90,11 +90,15 @@ class APITests(unittest.TestCase):
             rows=self.client.get(route,headers=self.v).json()["repositories"]
             self.assertEqual(rows[0]["repository_classification"],"distribution")
             self.assertEqual(rows[1]["repository_classification"],"unclassified")
-            self.assertEqual(rows[0]["manual_trust"],"automatic")
+            self.assertEqual(rows[0]["manual_trust"],"trusted")
+            self.assertEqual(rows[1]["manual_trust"],"trusted")
+            self.assertEqual(rows[0]["manual_trust_source"],"default")
+            self.assertIsNone(rows[0]["manual_trust_actor"])
             self.assertNotIn("live_trust_source",rows[0])
-            self.assertEqual(result(sid)["status"],"FIX_VERSION_IN_CACHE")
+            self.assertEqual(result(sid)["status"],"FIX_VERSION_IN_TRUSTED_CACHE")
+            self.assertEqual(result(sid)["matching_candidates"][0]["manual_trust_source"],"default")
             for headers in (self.v,self.o):
-                self.assertEqual(self.client.put(route+"/0/trust",headers=headers,json={"decision":"trusted"}).status_code,403)
+                self.assertEqual(self.client.put(route+"/0/trust",headers=headers,json={"decision":"untrusted"}).status_code,403)
             r=self.client.put(route+"/0/trust",headers=self.a,json={"decision":"trusted"})
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual(result(sid)["status"],"FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE")
@@ -105,10 +109,15 @@ class APITests(unittest.TestCase):
             self.assertEqual(self.client.put(route+"/0/trust",headers=self.a,json={"decision":"untrusted"}).status_code,409)
             self.assertEqual(self.client.put(route2+"/0/trust",headers=self.a,json={"decision":"untrusted"}).status_code,200)
             self.assertEqual(result(sid2)["matching_candidates"],[])
-            self.assertEqual(self.client.put(route2+"/0/trust",headers=self.a,json={"decision":"automatic"}).status_code,200)
-            self.assertEqual(result(sid2)["status"],"FIX_VERSION_IN_CACHE")
+            sid3=save_inventory(self.engine,self.host,inv)
+            route3=self.base+"/snapshots/"+str(sid3)+"/repositories"
+            self.assertEqual(result(sid3)["matching_candidates"],[])
+            self.assertEqual(self.client.put(route3+"/0/trust",headers=self.a,json={"decision":"trusted"}).status_code,200)
+            self.assertEqual(result(sid3)["status"],"FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE")
+            self.assertEqual(self.client.put(route3+"/0/trust",headers=self.a,json={"decision":"automatic"}).status_code,200)
+            self.assertEqual(result(sid3)["status"],"FIX_VERSION_IN_TRUSTED_CACHE")
             with self.engine.connect() as conn:
-                self.assertEqual(conn.execute(text("SELECT count(*) FROM api_audit WHERE actor=:a AND action LIKE 'repository_trust_%'"),{"a":self.admin}).scalar_one(),3)
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM api_audit WHERE actor=:a AND action LIKE 'repository_trust_%'"),{"a":self.admin}).scalar_one(),4)
         finally:
             with self.engine.begin() as conn:
                 conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id IN (SELECT id FROM linux_inventory_snapshots WHERE host_key=:h)"),{"h":self.host})

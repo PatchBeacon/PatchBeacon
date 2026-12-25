@@ -24,7 +24,8 @@ def decision_rows(conn, host):
 def decorate(repo, inventory, decisions, *, editable=False):
     scope=repository_scope(inventory,repo)
     row=decisions.get(scope)
-    return dict(repo,manual_trust=row["decision"] if row else "automatic",
+    return dict(repo,manual_trust=row["decision"] if row else "trusted",
+        manual_trust_source="administrator" if row else "default",
         manual_trust_actor=row["actor"] if row else None,
         manual_trust_changed_at=row["changed_at"].isoformat() if row else None,
         manual_trust_editable=bool(scope and editable))

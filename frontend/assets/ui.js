@@ -88,8 +88,8 @@ export function segment(value){return encodeURIComponent(String(value));}
 export function pill(value) {
   if (value===undefined||value===null||value==="") return el("span",{class:"muted"},"—");
   const kind=["manual_trust_untrusted","VULNERABLE","FAILED","REJECTED","DIFFERENCE_OR_UNREADABLE"].includes(value)?"bad":
-    ["manual_trust_trusted","FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE","FIX_NEEDED","VERSION_UNDETERMINED","PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
-    ["FIX_MET","PATCHED","NOT_AFFECTED","COMPLETED","DELIVERED","VERIFIED","FETCHED","AVAILABLE","VERIFIED_PACKAGE_AVAILABLE","NO_DIFFERENCES_REPORTED","enabled"].includes(value)?"good":
+    ["FIX_VERSION_IN_TRUSTED_CACHE","FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE","FIX_NEEDED","VERSION_UNDETERMINED","PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
+    ["manual_trust_trusted","FIX_MET","PATCHED","NOT_AFFECTED","COMPLETED","DELIVERED","VERIFIED","FETCHED","AVAILABLE","VERIFIED_PACKAGE_AVAILABLE","NO_DIFFERENCES_REPORTED","enabled"].includes(value)?"good":
     ["RUNNING","queued"].includes(value)?"info":"";
   return el("span",{class:"pill "+kind,title:String(value)},t(value));
 }
