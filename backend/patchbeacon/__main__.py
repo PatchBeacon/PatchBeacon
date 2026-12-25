@@ -10,7 +10,8 @@ from .database import make_engine
 from .linux_storage import synchronize_linux, save_inventory
 from .linux_assessment import assess_snapshot
 from .osv_sources import OSV_SOURCES
-from .fedora_sources import synchronize_fedora
+from .fedora_sources import synchronize_fedora, synchronize_managed_fedora
+from .feed_scope import prune_rules
 from .ssh_inventory import SSHTarget, collect, run
 from .installed_integrity import audit_inventory
 from .repository_intelligence import load_report
@@ -26,10 +27,12 @@ def main():
     parser.add_argument("--config", help="Path to TOML configuration")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sync", help="Synchronize CSAF providers")
-    commands.add_parser("sync-linux", help="Synchronize Debian and Arch security feeds")
+    commands.add_parser("sync-linux", help="Synchronize needed Debian, Arch and Fedora security feeds")
+    prune=commands.add_parser("prune-linux-rules",help="Preview Linux rules not required by registered host releases")
+    prune.add_argument("--apply",action="store_true",help="Delete the listed unnecessary current rules")
     osv = commands.add_parser("sync-osv", help="Download and import public OSV archives locally")
     osv.add_argument("--source", choices=sorted(OSV_SOURCES), action="append",
-                     help="Select one or more vendor archives; default: all")
+                     help="Restrict vendor sources; only registered host releases are imported")
     fedora = commands.add_parser("sync-fedora", help="Import Fedora repository security metadata")
     fedora.add_argument("--release", required=True)
     fedora.add_argument("--arch", default="x86_64")
@@ -195,8 +198,17 @@ def main():
                 engine.dispose()
         if args.command == "sync":
             return 1 if synchronize(settings).errors else 0
+        if args.command == "prune-linux-rules":
+            engine=make_engine(settings.database_url)
+            try:
+                print(json.dumps(prune_rules(engine,apply=args.apply),indent=2))
+            finally:
+                engine.dispose()
+            return 0
         if args.command == "sync-linux":
-            return 1 if synchronize_linux(settings) else 0
+            errors=synchronize_linux(settings)
+            errors+=synchronize_managed_fedora(settings)
+            return 1 if errors else 0
         if args.command == "sync-osv":
             sources = {key: OSV_SOURCES[key] for key in args.source} if args.source else OSV_SOURCES
             return 1 if synchronize_linux(settings, sources, archive=True) else 0

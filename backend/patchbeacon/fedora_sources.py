@@ -121,6 +121,43 @@ def synchronize_fedora(settings, release, arch, archived=False, repo=None):
     try:
         with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
             return refresh_source(engine, UpdateinfoClient(client, base), name, base,
-                                  partial(updateinfo_rules, release=release, repo=base), archive=True)
+                                  partial(updateinfo_rules, release=release, repo=base), archive=True,managed=True)
     finally:
         engine.dispose()
+
+def synchronize_managed_fedora(settings):
+    """Discover demanded Fedora release/architecture pairs from inventory."""
+    import logging
+    import httpx
+    from .database import make_engine
+    from .feed_scope import host_releases, required_scopes
+    from .linux_storage import feed_error
+    engine=make_engine(settings.database_url)
+    try:
+        with engine.connect() as conn:
+            hosts=host_releases(conn)
+    finally:
+        engine.dispose()
+    wanted=required_scopes(hosts)
+    arches={"x86_64":"x86_64","amd64":"x86_64","aarch64":"aarch64",
+            "arm64":"aarch64","ppc64le":"ppc64le","s390x":"s390x"}
+    pairs={(h["release"],arches.get(h["architecture"])) for h in hosts
+           if h["distribution"]=="fedora" and ("fedora",h["release"]) in wanted}
+    log=logging.getLogger(__name__)
+    errors=0
+    for release,arch in sorted(pairs,key=lambda p:(p[0],p[1] or "")):
+        if arch is None:
+            log.warning("Fedora %s feed skipped: unsupported architecture",release)
+            errors+=1
+            continue
+        try:
+            try:
+                synchronize_fedora(settings,release,arch)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (404,410):
+                    raise
+                synchronize_fedora(settings,release,arch,archived=True)
+        except Exception as exc:
+            errors+=1
+            log.warning("Fedora %s %s feed failed: %s",release,arch,feed_error(exc))
+    return errors

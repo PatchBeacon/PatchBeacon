@@ -18,9 +18,9 @@ from .validation import strict_json
 from .package_matching import Rule
 from .release_policy import supported_release, require_supported
 from .repository_intelligence import save_report
+from .feed_scope import LOCK_ID, host_releases, required_scopes, source_scopes, rule_needed, prune_rules
 
 LOG = logging.getLogger(__name__)
-LOCK_ID = 0x50415443484C4E58
 MAX_FEED_BYTES = 256 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
@@ -81,16 +81,23 @@ def save_inventory(engine, host_key, inventory, *, scan_run_id=None):
                 raise RuntimeError("Scan ownership lost")
     return rid
 
-def refresh_source(engine, client, name, url, parser, *, archive=False):
+def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=None, managed=False):
     with engine.begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": LOCK_ID})
+        if managed:
+            scopes=source_scopes(name,required_scopes(host_releases(conn)))
+        if scopes is not None and not scopes:
+            LOG.info("Linux feed %s skipped: no matching host release",name)
+            return 0
+        scope_filter=None if scopes is None else [list(s) for s in sorted(scopes)]
         state = conn.execute(text("""
-            SELECT s.snapshot_id, s.etag, s.last_modified, f.sha256, f.url
+            SELECT s.snapshot_id, s.etag, s.last_modified, f.sha256, f.url,s.scope_filter
             FROM linux_feed_state s JOIN linux_feed_snapshots f ON f.id=s.snapshot_id
             WHERE s.source=:source
         """), {"source": name}).mappings().one_or_none()
         headers = {}
-        if state and state["url"]==url:
+        same_scope=state is not None and state["scope_filter"]==scope_filter
+        if state and state["url"]==url and same_scope:
             if state["etag"]:
                 headers["If-None-Match"] = state["etag"]
             if state["last_modified"]:
@@ -107,13 +114,14 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
             return 0
         LOG.info('Linux feed %s: received %d bytes; validating and importing',name,len(response.content))
         digest = hashlib.sha256(response.content).hexdigest()
-        if state and digest == state["sha256"]:
+        if state and digest == state["sha256"] and same_scope:
             sid = state["snapshot_id"]
             count = 0
         else:
             data = response.content if archive else strict_json(response.content)
             rows = (item for item in parser(data) if supported_release(item.rule.distribution,
-                item.rule.release, variant=item.rule.variant or ""))
+                item.rule.release, variant=item.rule.variant or "")
+                and (scopes is None or rule_needed(item.rule,scopes)))
             first = next(rows, None)
             if first is None:
                 raise ValueError("Vendor feed contains no usable rules")
@@ -146,22 +154,29 @@ def refresh_source(engine, client, name, url, parser, *, archive=False):
                 conn.execute(query, batch)
                 count += len(batch)
         conn.execute(text("""
-            INSERT INTO linux_feed_state (source, snapshot_id, etag, last_modified, checked_at)
-            VALUES (:source, :snapshot_id, :etag, :modified, :now)
+            INSERT INTO linux_feed_state (source, snapshot_id, etag, last_modified, checked_at,scope_filter)
+            VALUES (:source, :snapshot_id, :etag, :modified, :now,:scope_filter)
             ON CONFLICT (source) DO UPDATE SET snapshot_id=EXCLUDED.snapshot_id,
-                etag=EXCLUDED.etag, last_modified=EXCLUDED.last_modified, checked_at=EXCLUDED.checked_at
-        """), dict(source=name, snapshot_id=sid, etag=response.headers.get("etag"),
-                   modified=response.headers.get("last-modified"), now=now))
+                etag=EXCLUDED.etag, last_modified=EXCLUDED.last_modified, checked_at=EXCLUDED.checked_at,
+                scope_filter=EXCLUDED.scope_filter
+        """).bindparams(bindparam("scope_filter",type_=JSONB(none_as_null=True))), dict(source=name, snapshot_id=sid, etag=response.headers.get("etag"),
+                   modified=response.headers.get("last-modified"), now=now,scope_filter=scope_filter))
         return count
 
 def synchronize_linux(settings, sources=None, *, archive=False):
     engine = make_engine(settings.database_url)
     errors = 0
     try:
+        prune_rules(engine,apply=True)
+        with engine.connect() as conn:
+            wanted=required_scopes(host_releases(conn))
         with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
             for name, (url, parser) in (SOURCES if sources is None else sources).items():
+                if not source_scopes(name,wanted):
+                    LOG.info("Linux feed %s skipped: no matching host release",name)
+                    continue
                 try:
-                    count = refresh_source(engine, client, name, url, parser, archive=archive)
+                    count = refresh_source(engine, client, name, url, parser, archive=archive,managed=True)
                     LOG.info("Linux feed %s refreshed: %d inserted rules", name, count)
                 except Exception as exc:
                     errors += 1
