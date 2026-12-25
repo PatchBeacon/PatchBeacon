@@ -1125,3 +1125,16 @@ Object.assign(strings, {
   LIVE_CHECK_ERROR:["Live check failed","Live-Prüfung fehlgeschlagen"],
   host_timeout:["Host scan time limit exceeded","Hostscan: Zeitüberschreitung"]
 });
+
+Object.assign(strings, {
+  finding_view:["Finding visibility","Befundanzeige"],
+  finding_view_open:["Open and unresolved","Offene und ungeklärte Befunde"],
+  finding_view_actionable:["Fix missing / vulnerable","Fix fehlt / verwundbar"],
+  finding_view_unresolved:["Unresolved only","Nur ungeklärte Befunde"],
+  finding_view_resolved:["Fix reached / not affected","Fixversion erreicht / nicht betroffen"],
+  finding_view_note:["The default view hides fixed-version matches and confirmed not-affected or patched observations, unless a positive vulnerability or missing-fix result conflicts. Unresolved observations remain visible. A version match alone does not prove package provenance. All observations remain in history.","Standardmäßig werden erreichte Fixversionen sowie bestätigte behobene oder nicht betroffene Befunde ausgeblendet, außer ein positiver Schwachstellen- oder fehlender Fix-Befund widerspricht. Ungeklärte Befunde bleiben sichtbar. Ein Versionsabgleich allein beweist keine Paketherkunft. Alle Befunde bleiben in der Historie."],
+  finding_reason_no_fixed_version:["No usable fix version in imported rule; fix may be pending or scope unclear","Keine verwendbare Fixversion in der importierten Regel; Fix eventuell ausstehend oder Geltungsbereich unklar"],
+  finding_reason_installed_version_below_vendor_fix:["Installed version below vendor fix","Installierte Version unter Hersteller-Fixversion"],
+  finding_reason_installed_version_meets_vendor_fix:["Installed version meets vendor fix","Installierte Version erreicht Hersteller-Fixversion"],
+  version_rescan_reason:["Detailed reason not saved; rescan","Detaillierter Grund nicht gespeichert; erneut scannen"]
+});

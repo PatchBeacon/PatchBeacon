@@ -121,6 +121,45 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.get(self.base+"/findings?cve=CVE-2025-1234",headers=self.v).json(),[])
         self.assertEqual(self.client.get(self.base+"/findings?cve=not-a-cve",headers=self.v).status_code,400)
 
+    def test_finding_views_preserve_unresolved_and_conflicting_rows(self):
+        from datetime import datetime, timezone
+        from patchbeacon.linux_inventory import detect_distribution, Package
+        from patchbeacon.ssh_inventory import Inventory
+        from patchbeacon.linux_storage import save_inventory
+        from patchbeacon.assessment_history import persist_assessment
+        self.add_host()
+        sid=save_inventory(self.engine,self.host,Inventory(
+            detect_distribution("ID=ubuntu\nVERSION_ID=26.04"),"x86_64","6.17",
+            [Package("openssl","1.0-1","amd64","openssl","1.0-1")]))
+        specs=[("UNKNOWN","FIX_MET"),("UNKNOWN","FIX_NEEDED"),("UNKNOWN","VERSION_UNDETERMINED"),
+               ("PATCHED",None),("NOT_AFFECTED",None),("VULNERABLE","FIX_MET"),
+               ("UNKNOWN",None),("PATCHED","FIX_NEEDED")]
+        try:
+            findings=[dict(package_ordinal=0,package="openssl",architecture="amd64",
+                cve="CVE-2099-"+str(1234000+(0 if i==1 else i)),status=status,
+                vendor_source="fixture",version_match=match,fixture=i)
+                for i,(status,match) in enumerate(specs)]
+            with self.engine.begin() as conn:
+                aid=persist_assessment(conn,dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),findings=findings))
+            for view,expected in (("open",{1,2,5,6,7}),("actionable",{1,5,7}),
+                ("unresolved",{2,6}),("resolved",{0,3,4}),("all",set(range(8)))):
+                params=dict(finding_view=view,limit=100)
+                r=self.client.get(self.base+"/findings",params=dict(params,host_key=self.host),headers=self.v)
+                self.assertEqual(r.status_code,200,r.text)
+                self.assertEqual({x["details"]["fixture"] for x in r.json()},expected)
+                r=self.client.get(self.base+"/assessments/"+str(aid),params=params,headers=self.v)
+                self.assertEqual(r.status_code,200,r.text)
+                self.assertEqual(r.json()["matching_count"],len(expected))
+                self.assertEqual({x["fixture"] for x in r.json()["findings"]},expected)
+            r=self.client.get(self.base+"/findings",params=dict(finding_view="open",host_key=self.host,cve="CVE-2099-1234000"),headers=self.v)
+            self.assertEqual([x["details"]["fixture"] for x in r.json()],[1])
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM host_assessment_findings WHERE assessment_id IN (SELECT id FROM host_assessments WHERE host_key=:h)"),{"h":self.host})
+                conn.execute(text("DELETE FROM host_assessments WHERE host_key=:h"),{"h":self.host})
+                conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=:s"),{"s":sid})
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=:s"),{"s":sid})
+
     def test_cve_catalog_dates_deduplication_and_permissions(self):
         import json
         from hashlib import sha256
