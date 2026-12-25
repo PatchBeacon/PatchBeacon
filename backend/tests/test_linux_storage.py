@@ -84,7 +84,7 @@ class LinuxStorageTests(unittest.TestCase):
                     VALUES (:key,'example.org','monitor','fixture','fixture',:enabled)
                 """),dict(key=key,enabled=enabled))
         def inv(key,release):
-            return save_inventory(engine,key,Inventory(detect_distribution("ID=ubuntu\\nVERSION_ID="+release),
+            return save_inventory(engine,key,Inventory(detect_distribution("ID=ubuntu\nVERSION_ID="+release),
                 "x86_64","6.17",[]))
         def parse(data):
             for release in data["releases"]:
