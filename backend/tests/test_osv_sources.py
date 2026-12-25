@@ -40,6 +40,20 @@ class OsvTests(unittest.TestCase):
         self.assertEqual(evaluate(distro,package,rule,compare,origin_verified=True,
             verified_scopes=(rule.scope_key,)).status,Status.VULNERABLE)
 
+    def test_ubuntu_automatic_version_alarm_preserves_provenance(self):
+        from patchbeacon.package_matching import version_match
+        record={"id":"UBUNTU-CVE-2026-1234","affected":[affected("Ubuntu:26.04:LTS",
+            "openssl","pkg:deb/ubuntu/openssl?arch=source&distro=resolute",fixed="3.0-2ubuntu1")]}
+        rule=next(record_rules(record,"ubuntu")).rule
+        distro=detect_distribution("ID=ubuntu\nVERSION_ID=26.04")
+        compare=partial(compare_versions,"deb")
+        old=Package("libssl3","3.0-1ubuntu1","amd64","openssl","3.0-1ubuntu1")
+        new=Package("libssl3","3.0-2ubuntu1","amd64","openssl","3.0-2ubuntu1")
+        self.assertEqual(evaluate(distro,old,rule,compare).status,Status.UNKNOWN)
+        self.assertEqual(version_match(distro,old,rule,compare),"FIX_NEEDED")
+        self.assertEqual(version_match(distro,new,rule,compare),"FIX_MET")
+        self.assertEqual(version_match(detect_distribution("ID=ubuntu\nVERSION_ID=24.04"),old,rule,compare),"VERSION_UNDETERMINED")
+
     def test_rpm_release_and_multi_cve(self):
         record = {"id":"RLSA-2025:1","related":["CVE-2025-1234"],"affected":[affected(
             "Rocky Linux:9","openssl","pkg:rpm/rocky-linux/openssl?arch=x86_64&distro=rocky-linux-9")]}

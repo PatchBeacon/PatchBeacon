@@ -27,6 +27,7 @@ from .repository_intelligence import load_report
 
 Role=Literal["admin","operator","viewer"]
 Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
+VersionMatch=Literal["FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"]
 FILE=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 CVE=re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 
@@ -260,11 +261,13 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                     count(*) FILTER (WHERE h.scan_requested) AS queued_hosts,
                     count(*) FILTER (WHERE a.id IS NULL) AS never_assessed_hosts,
                     COALESCE(sum((a.status_counts->>'VULNERABLE')::bigint),0) AS vulnerable_rule_observations,
-                    COALESCE(sum((a.status_counts->>'UNKNOWN')::bigint),0) AS unknown_rule_observations
+                    COALESCE(sum((a.status_counts->>'UNKNOWN')::bigint),0) AS unknown_rule_observations,
+                    COALESCE(sum((a.summary->>'fix_needed_rule_observations')::bigint),0) AS fix_needed_rule_observations,
+                    count(*) FILTER (WHERE a.id IS NOT NULL AND a.summary ? 'fix_needed_rule_observations') AS version_assessed_hosts
                 FROM managed_hosts h
                 LEFT JOIN LATERAL (SELECT status FROM host_scan_runs
                     WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
-                LEFT JOIN LATERAL (SELECT id,status_counts FROM host_assessments
+                LEFT JOIN LATERAL (SELECT id,status_counts,summary FROM host_assessments
                     WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
             """)).mappings().one()
         return dict(row,warning="Latest stored rule observations, not unique CVEs or current proof of safety.")
@@ -309,7 +312,7 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return result
 
     @router.get("/findings")
-    def findings(cve:str|None=None,host_key:str|None=None,status:Status|None=None,
+    def findings(cve:str|None=None,host_key:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,
                  limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
         if cve is not None and not CVE.fullmatch(cve):
             raise ValueError("Invalid CVE")
@@ -323,8 +326,9 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 WHERE (CAST(:host AS text) IS NULL OR h.host_key=:host)
                   AND (CAST(:cve AS text) IS NULL OR f.cve=:cve)
                   AND (CAST(:status AS text) IS NULL OR f.status=:status)
-                ORDER BY h.host_key,f.ordinal LIMIT :limit OFFSET :offset
-            """),dict(host=host_key,cve=cve,status=status,limit=limit,offset=offset)).mappings()
+                  AND (CAST(:version_match AS text) IS NULL OR f.details->>'version_match'=:version_match)
+                ORDER BY CASE WHEN f.details->>'version_match'='FIX_NEEDED' OR f.status='VULNERABLE' THEN 0 ELSE 1 END,h.host_key,f.ordinal LIMIT :limit OFFSET :offset
+            """),dict(host=host_key,cve=cve,status=status,version_match=version_match,limit=limit,offset=offset)).mappings()
             return [dict(r) for r in rows]
 
     @router.post("/hosts/{host_key}",status_code=201)
@@ -373,9 +377,9 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return cve_history(engine,host_key,cve,limit=limit,offset=offset)
 
     @router.get("/assessments/{assessment_id}")
-    def assessment(assessment_id:int,cve:str|None=None,status:Status|None=None,
+    def assessment(assessment_id:int,cve:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,
                    limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
-        return assessment_details(engine,assessment_id,cve=cve,status=status,limit=limit,offset=offset)
+        return assessment_details(engine,assessment_id,cve=cve,status=status,version_match=version_match,limit=limit,offset=offset)
 
     @router.get("/snapshots/{snapshot_id}/packages")
     def packages(snapshot_id:int,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):

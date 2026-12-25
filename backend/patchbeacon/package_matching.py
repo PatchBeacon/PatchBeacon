@@ -94,3 +94,18 @@ def evaluate(distro: Distribution, package: Package, rule: Rule,
         return Finding(Status.VULNERABLE, availability, "installed_version_below_vendor_fix")
     except (ValueError, OSError, RuntimeError):
         return Finding(Status.UNKNOWN, unknown, "version_comparison_failed")
+
+
+def version_match(distro,package,rule,compare):
+    """Conditional version result, never a provenance or applicability proof."""
+    if not rule.fixed_version or rule.state not in ("fixed","affected"):
+        return "VERSION_UNDETERMINED"
+    # Hypothetically accept provenance and stream ONLY for the version check.
+    # The independent applicability finding still uses the real evidence.
+    result=evaluate(distro,package,rule,compare,origin_verified=True,
+        verified_scopes=(rule.scope_key,) if rule.scope_key else ())
+    if result.status==Status.VULNERABLE:
+        return "FIX_NEEDED"
+    if result.status==Status.PATCHED:
+        return "FIX_MET"
+    return "VERSION_UNDETERMINED"

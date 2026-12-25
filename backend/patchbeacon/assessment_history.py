@@ -106,14 +106,16 @@ def history(engine,host_key,*,limit=50,offset=0):
     return dict(host_key=host_key,scan_runs=scans,assessments=assessments,limit=limit,offset=offset,
                 warning="Missing or UNKNOWN findings do not establish remediation. Counts are rule observations, not unique CVEs.")
 
-def assessment_details(engine,assessment_id,*,cve=None,status=None,limit=100,offset=0):
+def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match=None,limit=100,offset=0):
     page(limit,offset)
     if cve is not None and not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}",cve):
         raise ValueError("Invalid CVE")
     if status is not None and status not in STATUSES:
         raise ValueError("Invalid status")
-    params=dict(id=assessment_id,limit=limit,offset=offset,cve=cve,status=status)
-    where="assessment_id=:id AND (CAST(:cve AS text) IS NULL OR cve=:cve) AND (CAST(:status AS text) IS NULL OR status=:status)"
+    if version_match is not None and version_match not in ("FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"):
+        raise ValueError("Invalid version match")
+    params=dict(id=assessment_id,limit=limit,offset=offset,cve=cve,status=status,version_match=version_match)
+    where="assessment_id=:id AND (CAST(:cve AS text) IS NULL OR cve=:cve) AND (CAST(:status AS text) IS NULL OR status=:status) AND (CAST(:version_match AS text) IS NULL OR details->>'version_match'=:version_match)"
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         result=dict(conn.execute(text("""
             SELECT id,host_key,snapshot_id,scan_run_id,assessed_at,summary,status_counts,finding_count
@@ -121,7 +123,7 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,limit=100,off
         """),params).mappings().one())
         result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE "+where),params).scalar_one()
         result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
-            " ORDER BY ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
+            " ORDER BY CASE WHEN details->>'version_match'='FIX_NEEDED' OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
     return dict(result,limit=limit,offset=offset)
 
 def cve_history(engine,host_key,cve,*,limit=50,offset=0):
