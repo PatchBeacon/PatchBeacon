@@ -9,6 +9,21 @@ from .scan_diagnostics import saved_reasons
 
 STATUSES = ("VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN")
 
+FINDING_VIEWS=("open","actionable","unresolved","resolved","all")
+
+def finding_view_predicate(alias=""):
+    """Static SQL; a conflicting positive finding always remains visible."""
+    if alias not in ("","f."):
+        raise ValueError("Invalid finding alias")
+    status=alias+"status"
+    version="COALESCE("+alias+"details->>'version_match','')"
+    actionable=f"({status}='VULNERABLE' OR {version}='FIX_NEEDED')"
+    resolved=f"(NOT {actionable} AND ({status} IN ('PATCHED','NOT_AFFECTED') OR {version}='FIX_MET'))"
+    return (f"(:finding_view='all' OR (:finding_view='open' AND NOT {resolved}) "
+            f"OR (:finding_view='actionable' AND {actionable}) "
+            f"OR (:finding_view='resolved' AND {resolved}) "
+            f"OR (:finding_view='unresolved' AND NOT {resolved} AND NOT {actionable}))")
+
 def persist_assessment(conn, report, *, scan_run_id=None):
     snapshot_id=report["snapshot_id"]
     host_key=conn.execute(text("SELECT host_key FROM linux_inventory_snapshots WHERE id=:id"),
@@ -106,7 +121,7 @@ def history(engine,host_key,*,limit=50,offset=0):
     return dict(host_key=host_key,scan_runs=scans,assessments=assessments,limit=limit,offset=offset,
                 warning="Missing or UNKNOWN findings do not establish remediation. Counts are rule observations, not unique CVEs.")
 
-def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match=None,limit=100,offset=0):
+def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match=None,finding_view="all",limit=100,offset=0):
     page(limit,offset)
     if cve is not None and not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}",cve):
         raise ValueError("Invalid CVE")
@@ -114,8 +129,10 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match
         raise ValueError("Invalid status")
     if version_match is not None and version_match not in ("FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"):
         raise ValueError("Invalid version match")
-    params=dict(id=assessment_id,limit=limit,offset=offset,cve=cve,status=status,version_match=version_match)
-    where="assessment_id=:id AND (CAST(:cve AS text) IS NULL OR cve=:cve) AND (CAST(:status AS text) IS NULL OR status=:status) AND (CAST(:version_match AS text) IS NULL OR details->>'version_match'=:version_match)"
+    if finding_view not in FINDING_VIEWS:
+        raise ValueError("Invalid finding view")
+    params=dict(id=assessment_id,limit=limit,offset=offset,cve=cve,status=status,version_match=version_match,finding_view=finding_view)
+    where="assessment_id=:id AND (CAST(:cve AS text) IS NULL OR cve=:cve) AND (CAST(:status AS text) IS NULL OR status=:status) AND (CAST(:version_match AS text) IS NULL OR details->>'version_match'=:version_match) AND "+finding_view_predicate()
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         result=dict(conn.execute(text("""
             SELECT id,host_key,snapshot_id,scan_run_id,assessed_at,summary,status_counts,finding_count

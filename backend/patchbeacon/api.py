@@ -19,7 +19,7 @@ from .config import load_settings
 from .database import make_engine
 from . import api_auth as auth
 from .managed_hosts import HostConfig, register_host, set_enabled, list_hosts, SchedulerBusy
-from .assessment_history import history, assessment_details, cve_history
+from .assessment_history import history, assessment_details, cve_history, finding_view_predicate
 from .notifications import list_events, load_channels
 from .repository_live import load_policy
 from .repository_inventory import endpoint
@@ -28,6 +28,7 @@ from .repository_intelligence import load_report
 Role=Literal["admin","operator","viewer"]
 Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
 VersionMatch=Literal["FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"]
+FindingView=Literal["open","actionable","unresolved","resolved","all"]
 FILE=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 CVE=re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 
@@ -312,7 +313,7 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return result
 
     @router.get("/findings")
-    def findings(cve:str|None=None,host_key:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,
+    def findings(cve:str|None=None,host_key:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,finding_view:FindingView="all",
                  limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
         if cve is not None and not CVE.fullmatch(cve):
             raise ValueError("Invalid CVE")
@@ -327,8 +328,9 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                   AND (CAST(:cve AS text) IS NULL OR f.cve=:cve)
                   AND (CAST(:status AS text) IS NULL OR f.status=:status)
                   AND (CAST(:version_match AS text) IS NULL OR f.details->>'version_match'=:version_match)
+                  AND """+finding_view_predicate("f.")+"""
                 ORDER BY CASE WHEN f.details->>'version_match'='FIX_NEEDED' OR f.status='VULNERABLE' THEN 0 ELSE 1 END,h.host_key,f.ordinal LIMIT :limit OFFSET :offset
-            """),dict(host=host_key,cve=cve,status=status,version_match=version_match,limit=limit,offset=offset)).mappings()
+            """),dict(host=host_key,cve=cve,status=status,version_match=version_match,finding_view=finding_view,limit=limit,offset=offset)).mappings()
             return [dict(r) for r in rows]
 
     @router.post("/hosts/{host_key}",status_code=201)
@@ -377,9 +379,9 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         return cve_history(engine,host_key,cve,limit=limit,offset=offset)
 
     @router.get("/assessments/{assessment_id}")
-    def assessment(assessment_id:int,cve:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,
+    def assessment(assessment_id:int,cve:str|None=None,status:Status|None=None,version_match:VersionMatch|None=None,finding_view:FindingView="all",
                    limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):
-        return assessment_details(engine,assessment_id,cve=cve,status=status,version_match=version_match,limit=limit,offset=offset)
+        return assessment_details(engine,assessment_id,cve=cve,status=status,version_match=version_match,finding_view=finding_view,limit=limit,offset=offset)
 
     @router.get("/snapshots/{snapshot_id}/packages")
     def packages(snapshot_id:int,limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0),p=Depends(principal)):

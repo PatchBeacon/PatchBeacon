@@ -7,7 +7,7 @@ from .linux_inventory import Distribution, Package
 from .release_policy import require_supported, supported_release
 from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
-from .package_matching import evaluate, version_match, Rule, Finding, Status, FixAvailability
+from .package_matching import evaluate, version_match_detail, Rule, Finding, Status, FixAvailability
 
 def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None):
     """Return findings, not a clean bill of health for unmatched packages.
@@ -73,9 +73,11 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     candidate_scope_verified=proof.get(rule.package_kind + "_candidate_scope_verified") is True,
                     repository_checked=proof.get("repository_checked") is True,
                     verified_scopes=tuple(scopes))
-            comparison="VERSION_UNDETERMINED"
-            if now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5):
-                comparison=version_match(distro,package,rule,partial(compare_versions,distro.family))
+            comparison,comparison_reason="VERSION_UNDETERMINED","vendor_feed_not_recently_checked"
+            if rule.distribution!=distro.id:
+                comparison_reason="upstream_candidate_only"
+            elif now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5):
+                comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family))
             repository = intelligence.inspect(package, rule)
             if now - row["checked_at"] > timedelta(hours=24):
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
@@ -84,7 +86,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
                 feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
                 rule_id=row["rule_id"], rule=asdict(rule),
-                fixed_version=rule.fixed_version, version_match=comparison, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
+                fixed_version=rule.fixed_version, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
         feed_versions = [dict(source=r["source"],snapshot_id=r["snapshot_id"],checked_at=r["checked_at"].isoformat(),
                               sha256=r["sha256"],recently_checked=now-timedelta(hours=24)<=r["checked_at"]<=now+timedelta(minutes=5))
                          for r in conn.execute(text("""
