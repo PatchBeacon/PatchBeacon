@@ -65,6 +65,54 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint,json=body,headers=self.a).status_code,201)
         return endpoint
 
+    def test_manual_repository_trust_and_classification(self):
+        from patchbeacon.linux_inventory import detect_distribution, Package
+        from patchbeacon.ssh_inventory import Inventory
+        from patchbeacon.linux_storage import save_inventory
+        from patchbeacon.repository_inventory import RepositoryReport, apt_sources, candidate, endpoint
+        from patchbeacon.repository_intelligence import RepositoryIntelligence, load_report
+        from patchbeacon.package_matching import Rule
+        self.add_host()
+        distro=detect_distribution("ID=ubuntu\nVERSION_ID=26.04")
+        package=Package("openssl","1.0-1","amd64","openssl","1.0-1")
+        repos=list(apt_sources("deb http://de.archive.ubuntu.com/ubuntu/ resolute main"))
+        repos.append(dict(id="third-party",enabled=True,endpoints=[endpoint("https://example.org/repo")]))
+        rid=repos[0]["id"]
+        report=RepositoryReport(repositories=repos,candidates=[candidate("openssl","amd64","1.0-2",rid,True,"openssl","1.0-2")])
+        inv=Inventory(distro,"x86_64","6.17",[package],report)
+        sid=save_inventory(self.engine,self.host,inv)
+        route=self.base+"/snapshots/"+str(sid)+"/repositories"
+        rule=Rule("CVE-2099-1234","ubuntu","26.04","openssl","source","fixed","1.0-2")
+        def result(snapshot):
+            with self.engine.connect() as conn:
+                return RepositoryIntelligence(distro,load_report(conn,snapshot)).inspect(package,rule)
+        try:
+            rows=self.client.get(route,headers=self.v).json()["repositories"]
+            self.assertEqual(rows[0]["repository_classification"],"distribution")
+            self.assertEqual(rows[1]["repository_classification"],"unclassified")
+            self.assertEqual(rows[0]["manual_trust"],"automatic")
+            self.assertNotIn("live_trust_source",rows[0])
+            self.assertEqual(result(sid)["status"],"FIX_VERSION_IN_CACHE")
+            for headers in (self.v,self.o):
+                self.assertEqual(self.client.put(route+"/0/trust",headers=headers,json={"decision":"trusted"}).status_code,403)
+            r=self.client.put(route+"/0/trust",headers=self.a,json={"decision":"trusted"})
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(result(sid)["status"],"FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE")
+            self.assertEqual(result(sid)["matching_candidates"][0]["manual_trust"],"trusted")
+            sid2=save_inventory(self.engine,self.host,inv)
+            route2=self.base+"/snapshots/"+str(sid2)+"/repositories"
+            self.assertEqual(result(sid2)["status"],"FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE")
+            self.assertEqual(self.client.put(route+"/0/trust",headers=self.a,json={"decision":"untrusted"}).status_code,409)
+            self.assertEqual(self.client.put(route2+"/0/trust",headers=self.a,json={"decision":"untrusted"}).status_code,200)
+            self.assertEqual(result(sid2)["matching_candidates"],[])
+            self.assertEqual(self.client.put(route2+"/0/trust",headers=self.a,json={"decision":"automatic"}).status_code,200)
+            self.assertEqual(result(sid2)["status"],"FIX_VERSION_IN_CACHE")
+            with self.engine.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM api_audit WHERE actor=:a AND action LIKE 'repository_trust_%'"),{"a":self.admin}).scalar_one(),3)
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE host_key=:h"),{"h":self.host})
+
     def test_role_matrix_queue_and_history(self):
         self.assertEqual(self.client.get(self.base+"/hosts").status_code,401)
         self.assertEqual(self.client.get(self.base+"/users",headers=self.v).status_code,403)
