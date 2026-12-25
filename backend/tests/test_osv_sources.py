@@ -67,7 +67,7 @@ class OsvTests(unittest.TestCase):
         self.assertEqual(version_match_detail(distro,package,replace(rule,fixed_version=None),compare),
                          ("VERSION_UNDETERMINED","no_fixed_version"))
         self.assertEqual(version_match_detail(distro,replace(package,source_version=""),rule,compare),
-                         ("VERSION_UNDETERMINED","package_scope_mismatch"))
+                         ("VERSION_UNDETERMINED","installed_source_version_missing"))
         self.assertEqual(version_match_detail(distro,package,replace(rule,release="24.04"),compare),
                          ("VERSION_UNDETERMINED","distribution_scope_mismatch"))
 

@@ -109,6 +109,11 @@ def version_match_detail(distro,package,rule,compare):
         return "FIX_NEEDED",result.reason
     if result.status==Status.PATCHED:
         return "FIX_MET",result.reason
+    if result.reason=="package_scope_mismatch":
+        if rule.package_kind=="source" and not package.source_version:
+            return "VERSION_UNDETERMINED","installed_source_version_missing"
+        if rule.package_kind=="binary" and not package.version:
+            return "VERSION_UNDETERMINED","installed_version_missing"
     return "VERSION_UNDETERMINED",result.reason
 
 def version_match(distro,package,rule,compare):

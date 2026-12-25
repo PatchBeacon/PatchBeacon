@@ -1138,3 +1138,8 @@ Object.assign(strings, {
   finding_reason_installed_version_meets_vendor_fix:["Installed version meets vendor fix","Installierte Version erreicht Hersteller-Fixversion"],
   version_rescan_reason:["Detailed reason not saved; rescan","Detaillierter Grund nicht gespeichert; erneut scannen"]
 });
+
+Object.assign(strings, {
+  finding_reason_installed_source_version_missing:["Installed source package version unavailable","Installierte Quellpaketversion fehlt"],
+  finding_reason_installed_version_missing:["Installed binary package version unavailable","Installierte Binärpaketversion fehlt"]
+});

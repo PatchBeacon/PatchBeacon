@@ -30,7 +30,11 @@ def seed(password):
             aid=persist_assessment(conn,dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),
                 distribution="ubuntu",release="24.04",findings=[dict(package=XSS,architecture="amd64",
                     package_ordinal=0,cve="CVE-2025-1234",status="UNKNOWN",vendor_source="ci-fixture",
-                    installed_version="1.0",fixed_version="1.1",repository_fix="UNKNOWN")]))
+                    installed_version="1.0",fixed_version="1.1",repository_fix="UNKNOWN",
+                    version_match="VERSION_UNDETERMINED",version_match_reason="installed_source_version_missing"),
+                    dict(package="fixed-ci-package",architecture="amd64",package_ordinal=0,
+                        cve="CVE-2025-1234",status="UNKNOWN",vendor_source="ci-fixture",
+                        installed_version="1.1",fixed_version="1.1",repository_fix="UNKNOWN",version_match="FIX_MET")]))
             conn.execute(text("""
                 INSERT INTO notification_events(event_key,assessment_id,host_key,kind,cve,payload)
                 VALUES ('frontend-ci-event',:aid,'native-ci-host','CVE_CANDIDATE','CVE-2025-1234','{}'::jsonb)
@@ -135,6 +139,15 @@ def main():
                     expect(page.locator("#view")).to_have_attribute("aria-busy","false")
                     navigate(page,"CVE findings")
                     page.get_by_label("CVE (optional)",exact=True).fill("CVE-2025-1234")
+                    page.get_by_role("button",name="Filter",exact=True).click()
+                    expect(page.get_by_text(XSS+" / amd64",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Installed source package version unavailable",exact=True)).to_be_visible()
+                    expect(page.get_by_text("fixed-ci-package / amd64",exact=True)).not_to_be_visible()
+                    page.get_by_label("Finding visibility",exact=True).select_option("resolved")
+                    page.get_by_role("button",name="Filter",exact=True).click()
+                    expect(page.get_by_text("fixed-ci-package / amd64",exact=True)).to_be_visible()
+                    expect(page.get_by_text(XSS+" / amd64",exact=True)).not_to_be_visible()
+                    page.get_by_label("Finding visibility",exact=True).select_option("open")
                     page.get_by_role("button",name="Filter",exact=True).click()
                     expect(page.get_by_text(XSS+" / amd64",exact=True)).to_be_visible()
                     assert page.evaluate("window.pwned") is None
