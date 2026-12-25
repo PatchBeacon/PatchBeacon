@@ -1159,3 +1159,18 @@ Object.assign(strings, {
   FIX_VERSION_IN_TRUSTED_CACHE:["Fix in trusted cache (default policy)","Fix im vertrauten Cache (Standardeinstellung)"],
   FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE:["Fix in manually trusted cache","Fix im manuell vertrauten Cache"]
 });
+
+Object.assign(strings, {
+  VENDOR_INVESTIGATING:["Vendor investigating","Hersteller prüft"],
+  NO_FIX_AVAILABLE:["No fix available","Kein Fix verfügbar"],
+  FIX_DEFERRED:["Fix deferred","Fix zurückgestellt"],
+  FIX_IN_PROGRESS:["Fix in progress","Fix in Arbeit"],
+  WILL_NOT_FIX:["No fix planned","Kein Fix geplant"],
+  VENDOR_STATUS_UNCLEAR:["Vendor status unclear","Herstellerstatus unklar"],
+  finding_reason_vendor_investigating:["Vendor VEX reports investigation for the matching release, source version and channel","Hersteller-VEX meldet Prüfung für passendes Release, Quellversion und Kanal"],
+  finding_reason_vendor_no_fix:["Vendor reports affected package without a usable released fix; host applicability remains separate","Hersteller meldet betroffenes Paket ohne verwendbaren veröffentlichten Fix; Host-Betroffenheit bleibt separat"],
+  finding_reason_vendor_fix_deferred:["Vendor explicitly reports a deferred fix","Hersteller meldet ausdrücklich einen zurückgestellten Fix"],
+  finding_reason_vendor_will_not_fix:["Vendor explicitly does not plan a fix","Hersteller plant ausdrücklich keine Korrektur"],
+  finding_reason_vendor_fix_in_progress:["Vendor reports work on a fix or pending publication","Hersteller meldet laufende Korrektur oder ausstehende Veröffentlichung"],
+  finding_reason_vendor_status_unavailable:["No usable fix boundary or matching detailed vendor status; not a technical comparison error","Keine verwendbare Fixgrenze oder passende detaillierte Herstellerbewertung; kein technischer Vergleichsfehler"]
+});

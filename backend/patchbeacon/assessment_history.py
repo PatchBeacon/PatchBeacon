@@ -6,6 +6,7 @@ from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .linux_assessment import assess_snapshot
 from .scan_diagnostics import saved_reasons
+from .package_matching import VERSION_MATCHES
 
 STATUSES = ("VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN")
 
@@ -17,7 +18,7 @@ def finding_view_predicate(alias=""):
         raise ValueError("Invalid finding alias")
     status=alias+"status"
     version="COALESCE("+alias+"details->>'version_match','')"
-    actionable=f"({status}='VULNERABLE' OR {version}='FIX_NEEDED')"
+    actionable=f"({status}='VULNERABLE' OR {version} IN ('FIX_NEEDED','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS'))"
     resolved=f"(NOT {actionable} AND ({status} IN ('PATCHED','NOT_AFFECTED') OR {version}='FIX_MET'))"
     return (f"(:finding_view='all' OR (:finding_view='open' AND NOT {resolved}) "
             f"OR (:finding_view='actionable' AND {actionable}) "
@@ -127,7 +128,7 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match
         raise ValueError("Invalid CVE")
     if status is not None and status not in STATUSES:
         raise ValueError("Invalid status")
-    if version_match is not None and version_match not in ("FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"):
+    if version_match is not None and version_match not in VERSION_MATCHES:
         raise ValueError("Invalid version match")
     if finding_view not in FINDING_VIEWS:
         raise ValueError("Invalid finding view")

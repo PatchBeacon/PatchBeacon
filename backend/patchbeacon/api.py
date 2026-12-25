@@ -28,7 +28,8 @@ from .repository_decisions import set_decision
 
 Role=Literal["admin","operator","viewer"]
 Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
-VersionMatch=Literal["FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED"]
+VersionMatch=Literal["FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
+    "VENDOR_INVESTIGATING","NO_FIX_AVAILABLE","FIX_DEFERRED","WILL_NOT_FIX","FIX_IN_PROGRESS"]
 FindingView=Literal["open","actionable","unresolved","resolved","all"]
 FILE=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 CVE=re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")

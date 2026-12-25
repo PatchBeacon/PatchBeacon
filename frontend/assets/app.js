@@ -214,7 +214,7 @@ function findingFilter(params,host,apply){
     field("cve","cve_filter",params.cve||"",{pattern:"CVE-[0-9]{4}-[0-9]{4,}",maxlength:40}),
     field("finding_view","finding_view",params.finding_view||"open",{options:[["open","finding_view_open"],["actionable","finding_view_actionable"],["unresolved","finding_view_unresolved"],["resolved","finding_view_resolved"],["all","all"]]}),
     field("status","status",params.status||"",{options:statuses}),
-    field("version_match","version_match",params.version_match||"",{options:[["","all"],["FIX_NEEDED","FIX_NEEDED"],["FIX_MET","FIX_MET"],["VERSION_UNDETERMINED","VERSION_UNDETERMINED"]]}),
+    field("version_match","version_match",params.version_match||"",{options:[["","all"],["FIX_NEEDED","FIX_NEEDED"],["NO_FIX_AVAILABLE","NO_FIX_AVAILABLE"],["VENDOR_INVESTIGATING","VENDOR_INVESTIGATING"],["FIX_DEFERRED","FIX_DEFERRED"],["FIX_IN_PROGRESS","FIX_IN_PROGRESS"],["WILL_NOT_FIX","WILL_NOT_FIX"],["VENDOR_STATUS_UNCLEAR","VENDOR_STATUS_UNCLEAR"],["FIX_MET","FIX_MET"],["VERSION_UNDETERMINED","VERSION_UNDETERMINED"]]}),
     el("button",{type:"submit"},t("filter")),button("clear",()=>apply({host_key:host?"":params.host_key,cve:"",status:"",version_match:"",finding_view:"open"})));
   f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status"),version_match:val(f,"version_match"),finding_view:val(f,"finding_view")});});return f;
 }
@@ -224,7 +224,7 @@ function versionReason(f){
   return t("version_rescan_reason");
 }
 function versionCell(f){
-  return el("div",{},pill(f.version_match),f.version_match==="VERSION_UNDETERMINED"?el("div",{class:"muted"},versionReason(f)):null);
+  return el("div",{},pill(f.version_match),f.version_match&&!["FIX_MET","FIX_NEEDED"].includes(f.version_match)?el("div",{class:"muted"},versionReason(f)):null);
 }
 function findingTable(rows,host=true){
   return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","version_match","status","repository_fix","repo_evidence","detail"],
