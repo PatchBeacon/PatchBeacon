@@ -94,14 +94,17 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     candidate_scope_verified=proof.get(rule.package_kind + "_candidate_scope_verified") is True,
                     repository_checked=proof.get("repository_checked") is True,
                     verified_scopes=tuple(scopes))
-            vendor_observations=vex.get(lookup_key(ordinal,rule),[]) if not rule.fixed_version else []
+            fresh=now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5)
+            vendor_observations=vex.get(lookup_key(ordinal,rule),[]) if fresh and not rule.fixed_version else []
             vendor_states={item["state"] for item in vendor_observations}
             vendor_state=next(iter(vendor_states)) if len(vendor_states)==1 else None
             comparison,comparison_reason="VERSION_UNDETERMINED","vendor_feed_not_recently_checked"
             if rule.distribution!=distro.id:
                 comparison_reason="upstream_candidate_only"
-            elif now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5):
+            elif fresh:
                 comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family),vendor_state=vendor_state)
+                if comparison=="VENDOR_STATUS_UNCLEAR" and len(vendor_states)>1:
+                    comparison_reason="vendor_status_conflict"
             repository = intelligence.inspect(package, rule)
             if now - row["checked_at"] > timedelta(hours=24):
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])

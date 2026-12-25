@@ -141,7 +141,7 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match
         """),params).mappings().one())
         result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE "+where),params).scalar_one()
         result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
-            " ORDER BY CASE WHEN details->>'version_match'='FIX_NEEDED' OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
+            " ORDER BY CASE WHEN details->>'version_match' IN ('FIX_NEEDED','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
     return dict(result,limit=limit,offset=offset)
 
 def cve_history(engine,host_key,cve,*,limit=50,offset=0):

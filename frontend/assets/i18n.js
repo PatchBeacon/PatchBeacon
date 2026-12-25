@@ -1174,3 +1174,7 @@ Object.assign(strings, {
   finding_reason_vendor_fix_in_progress:["Vendor reports work on a fix or pending publication","Hersteller meldet laufende Korrektur oder ausstehende Veröffentlichung"],
   finding_reason_vendor_status_unavailable:["No usable fix boundary or matching detailed vendor status; not a technical comparison error","Keine verwendbare Fixgrenze oder passende detaillierte Herstellerbewertung; kein technischer Vergleichsfehler"]
 });
+
+Object.assign(strings, {
+  finding_reason_vendor_status_conflict:["Conflicting matching vendor statements; applicability remains unresolved","Widersprüchliche passende Herstellerangaben; Betroffenheit bleibt ungeklärt"]
+});

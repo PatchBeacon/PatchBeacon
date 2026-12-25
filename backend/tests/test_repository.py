@@ -135,7 +135,7 @@ Enabled: no
         row = candidate("libssl3","amd64","1.0-2+b1","ext",True,"openssl","1.0-2")
         report = {"observed_at":now.isoformat(),"issues":[],"repositories":[{"id":"ext","enabled":True,"origin_hint":"EXTERNAL_OR_MIRROR"}],"candidates":[row]}
         result = RepositoryIntelligence(distro,report,now).inspect(pkg,rule)
-        self.assertEqual(result["status"],"FIX_VERSION_IN_CACHE")
+        self.assertEqual(result["status"],"FIX_VERSION_IN_TRUSTED_CACHE")
         self.assertEqual(result["reason"],"version_matches_only")
         self.assertEqual(result["matching_candidates"][0]["origin_hints"],["EXTERNAL_OR_MIRROR"])
         self.assertEqual(RepositoryIntelligence(distro,report,now).inspect(pkg,replace(rule,distribution="kali"))["status"],"UNKNOWN")
