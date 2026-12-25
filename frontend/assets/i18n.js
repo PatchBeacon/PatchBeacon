@@ -1096,3 +1096,17 @@ Object.assign(strings, {
   finding_reason_outside_observed_affected_version:["Outside observed affected version","Außerhalb der beobachteten betroffenen Version"],
   finding_reason_version_comparison_failed:["Version comparison failed","Versionsvergleich fehlgeschlagen"]
 });
+
+Object.assign(strings, {
+  version_match:["Vendor version check","Hersteller-Versionsabgleich"],
+  FIX_NEEDED:["Fix missing (version match)","Fix fehlt (Versionsabgleich)"],
+  FIX_MET:["Fix version reached","Fixversion erreicht"],
+  VERSION_UNDETERMINED:["Not comparable","Nicht vergleichbar"],
+  fix_needed_rule_observations:["Missing-fix rule observations","Regelbefunde mit fehlendem Fix"],
+  fix_needed_cves:["CVEs with a missing fix","CVEs mit fehlendem Fix"],
+  fix_needed_packages:["Packages below vendor fix","Pakete unter Hersteller-Fixversion"],
+  updatable_packages:["Packages with newer observed versions","Pakete mit neuerer beobachteter Version"],
+  version_assessed_hosts:["Hosts with version comparison","Hosts mit Versionsabgleich"],
+  version_rescan:["Run a new scan to obtain the version comparison.","Für den Versionsabgleich einen neuen Scan starten."],
+  version_match_note:["The version check compares matching distributor rules against the reported installed source/binary version. Missing fix is a potential finding; it does not prove package origin or product stream. Confirmed vulnerability and repository availability remain separate. The installed version column uses the source version for source-package rules.","Der Versionsabgleich vergleicht passende Distributionsregeln mit der gemeldeten installierten Quell-/Binärpaketversion. Ein fehlender Fix ist ein möglicher Befund, kein Nachweis der Paketherkunft oder des Produktstreams. Bestätigte Betroffenheit und Repository-Verfügbarkeit bleiben separat. Bei Quellpaketregeln zeigt die Versionsspalte die Quellpaketversion."]
+});

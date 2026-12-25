@@ -97,7 +97,7 @@ async function dashboard(){
   const [o,h,n]=await Promise.all([api("/overview"),api("/hosts?limit=8"),api("/notifications?limit=6")]);
   return el("div",{},
     el("div",{class:"metric-grid"},metric("total_hosts",o.hosts),metric("enabled_hosts",o.enabled_hosts,"good"),
-      metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unknown_rule_observations,"warning")),
+      metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unknown_rule_observations,"warning"),metric("fix_needed_rule_observations",o.fix_needed_rule_observations,"warning"),metric("version_assessed_hosts",o.version_assessed_hosts)),
     panel("coverage",el("div",{class:"metric-grid"},metric("running_hosts",o.running_hosts),metric("queued_hosts",o.queued_hosts),
       metric("partial_hosts",o.partial_hosts,"warning"),metric("failed_hosts",o.failed_hosts,"danger"),
       metric("never_assessed_hosts",o.never_assessed_hosts)),el("p",{class:"muted"},t("coverage_note"))),
@@ -183,16 +183,16 @@ async function hostDetail(params){
   const selected=history.assessments.find(a=>a.id===assessmentId);
   const snapshotId=params.snapshot_id||selected?.snapshot_id||latest?.snapshot_id||scan?.snapshot_id;
   const change=(values)=>go("host",{host_key:key,tab,assessment_id:assessmentId,snapshot_id:snapshotId,...values});
-  const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined})));
+  const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined,version_match:undefined})));
   if(tab==="history"){
     if(offset===0&&history.scan_runs[0]?.status==="PARTIAL")result.append(panel("partial_reason",reasonSummary(history.scan_runs[0].partial_reasons)));
     result.append(historyTables(history,key));pager(result,offset,LIMIT,Math.max(history.scan_runs.length,history.assessments.length),o=>change({offset:o}));
   }else if(tab==="findings"){
     if(!assessmentId)result.append(panel(null,el("p",{class:"muted"},t("no_assessment"))));
     else{
-      const data=await api(query("/assessments/"+segment(assessmentId),{limit:LIMIT,offset,cve:params.cve,status:params.status}));
+      const data=await api(query("/assessments/"+segment(assessmentId),{limit:LIMIT,offset,cve:params.cve,status:params.status,version_match:params.version_match}));
       result.append(panel("assessment",kv([["assessment","#"+assessmentId],["time",date(data.assessed_at)],["snapshot",data.snapshot_id]]),
-        el("p",{class:"muted"},t("coverage_note")),data.summary.partial_reasons?.length?reasonSummary(data.summary.partial_reasons):null,technical(data.summary)));
+        el("p",{class:"muted"},t("coverage_note")),data.summary.fix_needed_rule_observations!=null?el("div",{class:"metric-grid"},metric("fix_needed_cves",data.summary.fix_needed_cves,"warning"),metric("fix_needed_packages",data.summary.fix_needed_packages,"warning"),metric("updatable_packages",data.summary.updatable_packages)):el("p",{class:"muted"},t("version_rescan")),el("p",{class:"form-hint"},t("version_match_note")),data.summary.partial_reasons?.length?reasonSummary(data.summary.partial_reasons):null,technical(data.summary)));
       result.append(findingFilter(params,false,v=>change({...v,offset:0})));
       result.append(panel(null,findingTable(data.findings.map(details=>({host_key:key,assessment_id:assessmentId,details})),false)));
       pager(result,offset,LIMIT,data.findings.length,o=>change({offset:o}));
@@ -212,14 +212,15 @@ function findingFilter(params,host,apply){
   const f=el("form",{class:"toolbar"},host?field("host_key","host_filter",params.host_key||"",{maxlength:128}):null,
     field("cve","cve_filter",params.cve||"",{pattern:"CVE-[0-9]{4}-[0-9]{4,}",maxlength:40}),
     field("status","status",params.status||"",{options:statuses}),
-    el("button",{type:"submit"},t("filter")),button("clear",()=>apply({host_key:host?"":params.host_key,cve:"",status:""})));
-  f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status")});});return f;
+    field("version_match","version_match",params.version_match||"",{options:[["","all"],["FIX_NEEDED","FIX_NEEDED"],["FIX_MET","FIX_MET"],["VERSION_UNDETERMINED","VERSION_UNDETERMINED"]]}),
+    el("button",{type:"submit"},t("filter")),button("clear",()=>apply({host_key:host?"":params.host_key,cve:"",status:"",version_match:""})));
+  f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status"),version_match:val(f,"version_match")});});return f;
 }
 function findingTable(rows,host=true){
-  return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","status","repository_fix","repo_evidence","detail"],
+  return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","version_match","status","repository_fix","repo_evidence","detail"],
     rows.map(r=>{const f=r.details;return [...(host?[link(r.host_key,()=>go("host",{host_key:r.host_key,tab:"findings",assessment_id:r.assessment_id}))]:[]),
-      link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.installed_version),dash(f.fixed_version),
-      pill(f.status),pill(f.repository_fix),pill(f.repository_intelligence?.status),button("detail",()=>findingDetail(r))];}));
+      link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.rule?.package_kind==="source"?f.installed_source_version:f.installed_version),dash(f.fixed_version),
+      pill(f.version_match),pill(f.status),pill(f.repository_fix),pill(f.repository_intelligence?.status),button("detail",()=>findingDetail(r))];}));
 }
 function externalLink(url,label){
   try{
@@ -247,7 +248,7 @@ async function findingDetail(row){
   const [advisories,timeline,links]=await Promise.all([api("/cves/"+segment(f.cve)+"/advisories?limit=50"),
     api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30})),api(query("/cves/"+segment(f.cve)+"/links",{assessment_id:row.assessment_id}))]);
   if(session!==state.token)return;
-  showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],
+  showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],["source_version",dash(f.installed_source_version)],["version_match",pill(f.version_match)],
     ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),
     el("p",{class:"muted"},t("coverage_note")),sourceLinks(links,f.cve,f.rule_distribution),technical(f,"rule"),
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
@@ -286,8 +287,8 @@ async function catalogDetail(row){
     button("findings",()=>go("findings",{cve:row.cve}))));
 }
 async function findings(params){
-  const offset=params.offset||0,rows=await api(query("/findings",{limit:LIMIT,offset,cve:params.cve,status:params.status,host_key:params.host_key}));
-  const content=panel(null,el("p",{class:"form-hint"},t("coverage_note")),findingFilter(params,true,v=>go("findings",{...v,offset:0})),findingTable(rows));
+  const offset=params.offset||0,rows=await api(query("/findings",{limit:LIMIT,offset,cve:params.cve,status:params.status,version_match:params.version_match,host_key:params.host_key}));
+  const content=panel(null,el("p",{class:"form-hint"},t("coverage_note")),el("p",{class:"form-hint"},t("version_match_note")),findingFilter(params,true,v=>go("findings",{...v,offset:0})),findingTable(rows));
   pager(content,offset,LIMIT,rows.length,o=>go("findings",{...params,offset:o}));return content;
 }
 function endpointText(repo){

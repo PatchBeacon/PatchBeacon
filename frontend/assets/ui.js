@@ -88,7 +88,7 @@ export function segment(value){return encodeURIComponent(String(value));}
 export function pill(value) {
   if (value===undefined||value===null||value==="") return el("span",{class:"muted"},"—");
   const kind=["VULNERABLE","FAILED","REJECTED","DIFFERENCE_OR_UNREADABLE"].includes(value)?"bad":
-    ["PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
+    ["FIX_NEEDED","PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
     ["PATCHED","NOT_AFFECTED","COMPLETED","DELIVERED","VERIFIED","FETCHED","AVAILABLE","VERIFIED_PACKAGE_AVAILABLE","NO_DIFFERENCES_REPORTED","enabled"].includes(value)?"good":
     ["RUNNING","queued"].includes(value)?"info":"";
   return el("span",{class:"pill "+kind,title:String(value)},t(value));
