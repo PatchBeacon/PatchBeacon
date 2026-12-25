@@ -68,7 +68,7 @@ class OsvTests(unittest.TestCase):
         self.assertEqual(result[0].rule.release,"26.04")
         self.assertEqual(result[0].rule.fixed_version,"1.0-2")
         from unittest.mock import patch
-        with patch("patchbeacon.osv_sources.MAX_EXPANDED",1):
+        with patch("patchbeacon.osv_sources.MAX_TAR_EXPANDED",1):
             with self.assertRaisesRegex(ValueError,"expansion limits"):
                 list(archive_rules(stream.getvalue(),"ubuntu"))
 

@@ -35,6 +35,9 @@ SAFE_ERRORS = {
 }
 
 def feed_error(exc):
+    from .osv_sources import ArchiveLimitExceeded
+    if isinstance(exc,ArchiveLimitExceeded):
+        return str(exc)
     if isinstance(exc,httpx.HTTPStatusError):
         return f'HTTP {exc.response.status_code}'
     if isinstance(exc,json.JSONDecodeError):

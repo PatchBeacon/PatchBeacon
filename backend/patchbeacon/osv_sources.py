@@ -119,7 +119,8 @@ def record_rules(record, distro):
                             variant=variant, release_scope=release_kind, scope_key=scope_key)
                 yield SourceRule(rule, {"advisory_id": identifier, "modified": record.get("modified"),
                                         "published": record.get("published"), "summary": record.get("summary"),
-                                        "affected": affected, "cve_association": "direct" if cve in direct else "related",
+                                        "affected": {"package":pkg,"ranges":affected.get("ranges",[])} if distro=="ubuntu" else affected,
+                                        "cve_association": "direct" if cve in direct else "related",
                                         "ecosystem": ecosystem})
 
 # Canonical's compressed tar export is substantially more compact than
@@ -127,6 +128,18 @@ def record_rules(record, distro):
 MAX_ENTRIES = 300000
 MAX_ENTRY = 64 * 1024 * 1024
 MAX_EXPANDED = 12 * 1024**3
+# Canonical's heavily compressed multi-release tarball is processed in a stream.
+MAX_TAR_ENTRIES = 1000000
+MAX_TAR_EXPANDED = 32 * 1024**3
+MAX_TAR_ENTRY = 128 * 1024 * 1024
+
+class ArchiveLimitExceeded(ValueError):
+    def __init__(self,kind,actual,limit):
+        super().__init__(f'OSV archive exceeds expansion limits ({kind}: {int(actual)} > {int(limit)})')
+
+def check_limit(kind,actual,limit):
+    if actual>limit:
+        raise ArchiveLimitExceeded(kind,actual,limit)
 
 def archive_records(payload):
     if payload.startswith(b"\xfd7zXZ\x00"):
@@ -135,27 +148,33 @@ def archive_records(payload):
             for entry in archive:
                 count+=1
                 total+=entry.size
-                if count>MAX_ENTRIES or total>MAX_EXPANDED or entry.size>MAX_ENTRY:
-                    raise ValueError("OSV archive exceeds expansion limits")
+                check_limit("tar_entries",count,MAX_TAR_ENTRIES)
+                check_limit("tar_expanded_bytes",total,MAX_TAR_EXPANDED)
+                check_limit("tar_member_bytes",entry.size,MAX_TAR_ENTRY)
                 if not entry.isfile() or not entry.name.endswith(".json"):
+                    continue
+                # Ubuntu CVE records carry the fix boundaries; USN/LSN records
+                # are not parsed by this adapter. Still count their bytes.
+                if entry.name.rsplit("/",1)[-1].startswith(("USN-","LSN-")):
                     continue
                 stream=archive.extractfile(entry)
                 if stream is None:
                     raise ValueError("Invalid OSV archive member")
                 with stream:
-                    yield stream.read(MAX_ENTRY+1)
+                    raw=stream.read(MAX_TAR_ENTRY+1)
+                    check_limit("tar_member_bytes",len(raw),MAX_TAR_ENTRY)
+                    yield raw
     else:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             entries=archive.infolist()
-            if len(entries)>MAX_ENTRIES:
-                raise ValueError("OSV archive contains too many entries")
+            check_limit("zip_entries",len(entries),MAX_ENTRIES)
             total=0
             for entry in entries:
                 if entry.is_dir():
                     continue
                 total+=entry.file_size
-                if entry.file_size>MAX_ENTRY or total>MAX_EXPANDED:
-                    raise ValueError("OSV archive exceeds expansion limits")
+                check_limit("zip_member_bytes",entry.file_size,MAX_ENTRY)
+                check_limit("zip_expanded_bytes",total,MAX_EXPANDED)
                 if not entry.filename.endswith(".json"):
                     continue
                 with archive.open(entry) as stream:
@@ -163,8 +182,8 @@ def archive_records(payload):
 
 def archive_rules(payload,distro):
     for raw in archive_records(payload):
-        if len(raw)>MAX_ENTRY:
-            raise ValueError("OSV entry exceeds size limit")
+        limit=MAX_TAR_ENTRY if payload.startswith(b"\xfd7zXZ\x00") else MAX_ENTRY
+        check_limit("json_member_bytes",len(raw),limit)
         record=strict_json(raw)
         if not isinstance(record,dict):
             raise ValueError("Invalid OSV record")
