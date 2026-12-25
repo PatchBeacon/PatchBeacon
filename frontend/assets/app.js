@@ -310,11 +310,19 @@ async function repoReport(snapshotId){
   const result=el("div",{},panel(null,kv([["snapshot",snapshotId],["time",date(r.observed_at)],
     ["mode",t(r.mode==="cache_only"?"cache_only_status":r.mode)],["issues",(r.issues||[]).join(", ")||"—"]]),
     el("p",{class:"muted"},t("repo_note"))));
-  for(const scope of ["internal","external","unclassified"]){
-    const rs=rows.filter(x=>(["internal","external"].includes(x.repository_visibility)?x.repository_visibility:"unclassified")===scope);
-    result.append(panel(scope,table(["repo_id","enabled","endpoint","origin_hint","index_status","trust","detail"],rs.map(x=>[
-      x.id,pill(x.enabled===true?"enabled":x.enabled===false?"disabled":"UNKNOWN"),endpointText(x),
-      pill(x.origin_hint),pill(x.live_index_status),dash(x.live_trust_source),technical(x)]))));
+  result.append(el("p",{class:"form-hint"},t("repo_classification_note")),el("p",{class:"form-hint"},t("manual_trust_note")));
+  const groups=["distribution","internal","external","unclassified"];
+  for(const scope of groups){
+    const rs=rows.filter(x=>(groups.includes(x.repository_classification)?x.repository_classification:"unclassified")===scope);
+    result.append(panel(scope==="distribution"?"distribution_repositories":scope,
+      table(["repo_id","enabled","endpoint","origin_hint","index_status","trust","manual_trust","detail"],rs.map(x=>[
+      x.id,pill(x.enabled===true?"enabled":x.enabled===false?"disabled":"UNKNOWN"),
+      el("div",{},endpointText(x),el("div",{class:"muted"},[x.suite,x.component].filter(Boolean).join(" "))),
+      pill(x.origin_hint),pill(x.live_index_status||(r.mode==="cache_only"?"REPO_LIVE_NOT_REQUESTED":"UNKNOWN")),dash(x.live_trust_source),
+      el("div",{},pill("manual_trust_"+(x.manual_trust||"automatic")),
+        x.manual_trust_actor?el("div",{class:"muted"},x.manual_trust_actor+" · "+date(x.manual_trust_changed_at)):null,
+        admin()&&x.manual_trust_editable?button("edit_repository_trust",()=>repositoryTrustForm(snapshotId,x)):null),
+      technical(x)]))));
   }
   const candidateBox=panel("candidates"),filter=el("input",{type:"search","aria-label":t("package"),placeholder:t("package")});
   const container=el("div",{});let offset=0;
@@ -329,6 +337,17 @@ async function repoReport(snapshotId){
   if(integrity)result.append(panel("integrity",kv([["packages",number(integrity.total_packages)],["integrity_limit",number(integrity.checked)]]),
     table(["package","version","architecture","status"],(integrity.results||[]).map(x=>[x.package,x.version,x.architecture,pill(x.status)]))));
   return result;
+}
+function repositoryTrustForm(snapshotId,repo){
+  const form=formBox([
+    field("decision","manual_trust",repo.manual_trust||"automatic",{options:[["automatic","manual_trust_automatic"],["trusted","manual_trust_trusted"],["untrusted","manual_trust_untrusted"]]}),
+    field("confirm","manual_trust_confirm",false,{type:"checkbox",required:true})
+  ],async f=>{
+    if(!checked(f,"confirm"))throw new Error(t("manual_trust_confirm"));
+    await api("/snapshots/"+segment(snapshotId)+"/repositories/"+segment(repo.ordinal)+"/trust",{method:"PUT",body:{decision:val(f,"decision")}});
+    closeModal();await render();notify(t("saved"));
+  },"manual_trust_note");
+  showModal("edit_repository_trust",el("div",{},el("p",{},repo.id+" · "+endpointText(repo)),form));
 }
 async function repositories(params){
   const offset=params.offset||0,rows=await api(query("/hosts",{limit:LIMIT,offset}));

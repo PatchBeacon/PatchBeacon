@@ -1143,3 +1143,17 @@ Object.assign(strings, {
   finding_reason_installed_source_version_missing:["Installed source package version unavailable","Installierte Quellpaketversion fehlt"],
   finding_reason_installed_version_missing:["Installed binary package version unavailable","Installierte Binärpaketversion fehlt"]
 });
+
+Object.assign(strings, {
+  distribution_repositories:["Distribution repositories","Distributionsquellen"],
+  repo_classification_note:["Vendor-domain recognition is independent of signature checks. Unknown mirrors remain unclassified unless an explicit policy identifies them.","Herstellerdomains werden unabhängig von Signaturprüfungen erkannt. Unbekannte Mirrors bleiben ohne passende Richtlinie unklassifiziert."],
+  REPO_LIVE_NOT_REQUESTED:["Live check not requested","Keine Live-Prüfung angefordert"],
+  manual_trust:["Administrative trust","Manuelles Vertrauen"],
+  manual_trust_automatic:["Automatic","Automatisch"],
+  manual_trust_trusted:["Manually trusted","Manuell vertrauenswürdig"],
+  manual_trust_untrusted:["Not trusted","Nicht vertrauenswürdig"],
+  edit_repository_trust:["Change trust decision","Vertrauen ändern"],
+  manual_trust_confirm:["I confirm this repository decision","Ich bestätige diese Vertrauensentscheidung"],
+  manual_trust_note:["Administrators may accept a repository without a key for cached version evidence. This does not verify signatures, permit unsigned live downloads or prove installed-package provenance. Decisions are host- and configuration-specific, apply to new assessments and are audited. Rejected repositories are excluded from fix recommendations. Historical observations remain unchanged.","Administratoren können eine Paketquelle ohne Schlüssel für Cache-Versionsnachweise akzeptieren. Dies bestätigt keine Signaturen, erlaubt keine unsignierten Live-Downloads und beweist keine installierte Paketherkunft. Entscheidungen gelten pro Host und Konfiguration bei neuen Bewertungen und werden protokolliert. Abgelehnte Quellen werden bei Fix-Empfehlungen ausgeschlossen. Historische Beobachtungen bleiben unverändert."],
+  FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE:["Fix in manually trusted cache","Fix im manuell vertrauten Cache"]
+});

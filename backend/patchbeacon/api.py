@@ -24,6 +24,7 @@ from .notifications import list_events, load_channels
 from .repository_live import load_policy
 from .repository_inventory import endpoint
 from .repository_intelligence import load_report
+from .repository_decisions import set_decision
 
 Role=Literal["admin","operator","viewer"]
 Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
@@ -72,6 +73,9 @@ class HostInput(StrictModel):
 class HostKeyProbe(StrictModel):
     hostname:str=Field(min_length=1,max_length=253)
     port:int=Field(default=22,ge=1,le=65535)
+
+class RepositoryDecision(StrictModel):
+    decision:Literal['automatic','trusted','untrusted']
 
 class HostState(StrictModel):
     enabled:bool
@@ -402,6 +406,10 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
         if report is None:
             raise HTTPException(404,"No repository observation")
         return report
+
+    @router.put("/snapshots/{snapshot_id}/repositories/{ordinal}/trust")
+    def repository_trust(snapshot_id:int,ordinal:int,body:RepositoryDecision,p=Depends(admin)):
+        return set_decision(engine,snapshot_id,ordinal,body.decision,p["username"])
 
     @router.get("/cves")
     def cve_catalog(since:date|None=None,cve:str|None=None,include_undated:bool=False,

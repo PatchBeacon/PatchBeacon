@@ -4,27 +4,38 @@ from urllib.parse import urlsplit
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .linux_versions import compare_versions
+from .repository_decisions import decorate, decision_rows
 
 OFFICIAL_DOMAINS = {
     "debian": ("debian.org",), "ubuntu": ("ubuntu.com","canonical.com"),
     "kali": ("kali.org",), "rhel": ("redhat.com",),
     "rocky": ("rockylinux.org",), "almalinux": ("almalinux.org",),
     "opensuse": ("opensuse.org",), "sles": ("suse.com",),
-    "fedora": ("fedoraproject.org",), "arch": ("archlinux.org",),
+    "fedora": ("fedoraproject.org",), "arch": ("archlinux.org","mirror.pkgbuild.com"),
     "manjaro": ("manjaro.org",),
 }
 
 def origin_hint(distribution, repo):
-    """Domain hints are informational. A mirror is not necessarily third-party."""
-    domains = OFFICIAL_DOMAINS.get(distribution, ())
-    origins = [e["origin"] for e in repo.get("endpoints", [])]
-    hosts = [urlsplit(uri).hostname for uri in origins if uri.startswith(("https://","http://","ftp://"))]
-    hosts = [h for h in hosts if h]
-    if hosts and all(any(h == d or h.endswith("." + d) for d in domains) for h in hosts):
+    """Domain hints are informational, not verified provenance."""
+    domains=OFFICIAL_DOMAINS.get(distribution,())
+    hosts=[]
+    for ep in repo.get("endpoints",[]):
+        try:
+            p=urlsplit(ep.get("origin",""))
+            hosts.append(p.hostname if p.scheme in ("https","http","ftp","rsync") else None)
+        except (ValueError,TypeError):
+            hosts.append(None)
+    if hosts and all(h and any(h==d or h.endswith("."+d) for d in domains) for h in hosts):
         return "DISTRIBUTION_DOMAIN_HINT"
-    if hosts:
-        return "EXTERNAL_OR_MIRROR"
-    return "UNKNOWN_OR_LOCAL"
+    return "EXTERNAL_OR_MIRROR" if any(hosts) else "UNKNOWN_OR_LOCAL"
+
+def classify_repository(distribution,repo):
+    hint=origin_hint(distribution,repo)
+    visibility=repo.get("repository_visibility")
+    classification=("internal" if visibility=="internal" else
+        "distribution" if hint=="DISTRIBUTION_DOMAIN_HINT" else
+        "external" if visibility=="external" else "unclassified")
+    return dict(repo,origin_hint=hint,repository_classification=classification)
 
 def save_report(conn, snapshot_id, report, distribution):
     conn.execute(text("""
@@ -32,7 +43,7 @@ def save_report(conn, snapshot_id, report, distribution):
         VALUES (:id,:mode,:issues,:origins,:integrity)
     """).bindparams(bindparam("issues",type_=JSONB),bindparam("origins",type_=JSONB),bindparam("integrity",type_=JSONB)),
         dict(id=snapshot_id,mode=report.mode,issues=report.issues,origins=report.installed_origins,integrity=report.installed_integrity))
-    repos = [dict(repo, origin_hint=origin_hint(distribution, repo)) for repo in report.repositories]
+    repos = [classify_repository(distribution,repo) for repo in report.repositories]
     q = text("""
         INSERT INTO linux_repositories(snapshot_id,ordinal,repository_id,details)
         VALUES (:id,:ordinal,:repo,:details)
@@ -50,13 +61,22 @@ def save_report(conn, snapshot_id, report, distribution):
 
 def load_report(conn, snapshot_id):
     scan = conn.execute(text("""
-        SELECT observed_at,mode,issues,installed_origins,installed_integrity FROM linux_repository_scans WHERE snapshot_id=:id
+        SELECT r.observed_at,r.mode,r.issues,r.installed_origins,r.installed_integrity,
+            i.host_key,i.distribution,i.release,i.details,
+            EXISTS(SELECT 1 FROM managed_hosts h WHERE h.host_key=i.host_key)
+            AND i.id=(SELECT max(s.id) FROM linux_inventory_snapshots s WHERE s.host_key=i.host_key) AS editable
+        FROM linux_repository_scans r JOIN linux_inventory_snapshots i ON i.id=r.snapshot_id
+        WHERE r.snapshot_id=:id
     """),{"id":snapshot_id}).mappings().one_or_none()
     if scan is None:
         return None
     repositories = conn.execute(text("""
-        SELECT details FROM linux_repositories WHERE snapshot_id=:id ORDER BY ordinal
-    """),{"id":snapshot_id}).scalars().all()
+        SELECT ordinal,details FROM linux_repositories WHERE snapshot_id=:id ORDER BY ordinal
+    """),{"id":snapshot_id}).mappings().all()
+    inventory=dict(distribution=scan["distribution"],release=scan["release"],variant=scan["details"].get("variant",""))
+    decisions=decision_rows(conn,scan["host_key"])
+    repositories=[decorate(classify_repository(scan["distribution"],dict(r["details"],ordinal=r["ordinal"])),
+                           inventory,decisions,editable=scan["editable"]) for r in repositories]
     candidates = conn.execute(text("""
         SELECT details FROM linux_repository_candidates WHERE snapshot_id=:id ORDER BY ordinal
     """),{"id":snapshot_id}).scalars().all()
@@ -91,7 +111,11 @@ class RepositoryIntelligence:
                 continue
             configs = self.repos.get(row["repository_id"], [])
             enabled = bool(configs) and all(c.get("enabled") is True for c in configs)
-            yield dict(row, configured_enabled=enabled,
+            decisions={c.get("manual_trust","automatic") for c in configs}
+            if "untrusted" in decisions:
+                continue
+            manual="trusted" if enabled and decisions=={"trusted"} else "automatic"
+            yield dict(row, configured_enabled=enabled,manual_trust=manual,
                        origin_hints=sorted({c.get("origin_hint","UNKNOWN_OR_LOCAL") for c in configs}))
 
     def installed_origins(self, package):
@@ -147,7 +171,9 @@ class RepositoryIntelligence:
             verified = [r for r in found if r.get("observation")=="live" and r.get("artifact_status")=="VERIFIED"
                         and r.get("configured_enabled")]
             live = [r for r in found if r.get("observation")=="live"]
-            status = ("VERIFIED_PACKAGE_AVAILABLE" if verified else "FIX_VERSION_IN_LIVE_INDEX" if live else "FIX_VERSION_IN_CACHE")
+            manual=[r for r in found if r["manual_trust"]=="trusted"]
+            status = ("VERIFIED_PACKAGE_AVAILABLE" if verified else "FIX_VERSION_IN_LIVE_INDEX" if live else
+                      "FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE" if manual else "FIX_VERSION_IN_CACHE")
             return dict(status=status,reason="version_matches_only",
                         matching_candidates=found)
         if comparable and not self.report["issues"]:
