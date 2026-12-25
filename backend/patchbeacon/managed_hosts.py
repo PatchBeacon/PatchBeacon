@@ -12,13 +12,15 @@ import signal
 import subprocess
 import sys
 import threading
+import tempfile
+import time
 import re
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .ssh_inventory import SSHTarget, collect, run
 from . import ssh_password
 from .installed_integrity import audit_inventory
-from .repository_live import collect_live
+from .repository_inventory import RepositoryReport
 from .linux_storage import save_inventory
 from .linux_assessment import assess_snapshot
 from .assessment_history import persist_assessment
@@ -180,14 +182,15 @@ def list_hosts(engine,*,limit=None,offset=0):
         rows=[dict(row) for row in conn.execute(text("""
             SELECT h.host_key,h.hostname,h.username,h.port,h.enabled,h.interval_minutes,
                 h.auth_method,h.next_scan_at,h.cache_only,h.verify_installed,h.upstream_release,h.scan_timeout_seconds,h.scan_requested,
-                r.id AS last_run_id,r.status AS last_status,r.finished_at AS last_finished_at,
+                r.id AS last_run_id,r.status AS last_status,r.stage AS last_stage,r.started_at AS last_started_at,
+                r.error_code AS last_error_code,r.finished_at AS last_finished_at,
                 r.snapshot_id AS last_snapshot_id,a.id AS last_assessment_id,
                 i.id AS latest_inventory_id,
                 a.status_counts AS last_assessment_counts,a.assessed_at AS last_assessed_at,
                 CASE WHEN r.status='PARTIAL' THEN sr.summary END AS diagnostic_summary,
                 sr.status_counts AS diagnostic_counts
             FROM managed_hosts h
-            LEFT JOIN LATERAL (SELECT id,status,finished_at,snapshot_id FROM host_scan_runs
+            LEFT JOIN LATERAL (SELECT id,status,stage,started_at,error_code,finished_at,snapshot_id FROM host_scan_runs
                 WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
             LEFT JOIN host_assessments sr ON sr.scan_run_id=r.id
             LEFT JOIN LATERAL (SELECT id,status_counts,assessed_at FROM host_assessments
@@ -236,7 +239,40 @@ def finish(conn,run_id,host,status,stage,error=None):
         UPDATE managed_hosts SET next_scan_at=now()+make_interval(mins=>:interval) WHERE host_key=:host
     """),dict(interval=interval,host=host.host_key))
 
-def collect_managed(host,settings):
+def bounded_live(inventory,host,settings,policy,budget):
+    """Keep the original cache evidence on optional live-stage failure."""
+    report=inventory.repository_report
+    reason="live_repository_worker_failed"
+    try:
+        if budget<=0:
+            raise subprocess.TimeoutExpired("live repository worker",budget)
+        with tempfile.TemporaryDirectory(prefix="patchbeacon-live-") as tmp:
+            path=Path(tmp)/"report.json"
+            payload=json.dumps(dict(parent_pid=os.getpid(),parent_thread=threading.get_native_id(),
+                distribution=asdict(inventory.distro),packages=[asdict(p) for p in inventory.packages],
+                report=asdict(report),policy=str(policy) if policy else None,architecture=inventory.architecture,
+                host_key=host.host_key,timeout=min(settings.timeout_seconds,budget),rate=settings.requests_per_second)).encode()
+            code=run_with_deadline([sys.executable,"-m","patchbeacon.live_scan_worker",str(path)],payload,budget)
+            if code==0 and path.is_file() and path.stat().st_size<=128*1024*1024:
+                with path.open(encoding="utf-8") as stream:
+                    result=RepositoryReport(**json.load(stream))
+                if result.mode!="cache_and_live":
+                    raise ValueError("Incomplete live worker result")
+                return dc_replace(inventory,repository_report=result)
+    except subprocess.TimeoutExpired:
+        reason="live_repository_timeout"
+    except (OSError,ValueError,TypeError):
+        pass
+    report.mode="cache_and_live"
+    report.issues=sorted(set(report.issues+[reason]))
+    for repo in report.repositories:
+        if repo.get("enabled") is True and repo.get("kind")!="deb-src":
+            repo["live_index_status"]="LIVE_CHECK_TIMEOUT" if reason=="live_repository_timeout" else "LIVE_CHECK_ERROR"
+    return inventory
+
+def collect_managed(host,settings,*,progress=None):
+    started=time.monotonic()
+    progress=progress or (lambda stage:None)
     host.validate()
     target=host.target()
     # User aliases can still resolve to UID 0; refuse those too.
@@ -246,12 +282,16 @@ def collect_managed(host,settings):
     inventory=collect(target)
     report=inventory.repository_report
     if host.verify_installed is not None:
+        progress("installed_integrity")
         report.installed_integrity=audit_inventory(lambda command:run(target,command),
             inventory.distro,inventory.packages,host.verify_installed)
     if not host.cache_only:
         policy=Path(host.live_policy) if host.live_policy else DEFAULT_POLICY if DEFAULT_POLICY.is_file() else None
-        collect_live(inventory.distro,inventory.packages,report,policy,architecture=inventory.architecture,
-            host_key=host.host_key,timeout=settings.timeout_seconds,rate=settings.requests_per_second)
+        progress("live_repositories")
+        deadline=host.scan_timeout_seconds or getattr(settings,"scan_timeout_seconds",600)
+        remaining=deadline-(time.monotonic()-started)
+        budget=min(120,max(0,remaining/2-5))
+        inventory=bounded_live(inventory,host,settings,policy,budget)
     return inventory
 
 def scan_status(report):
@@ -267,13 +307,20 @@ def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
 def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed):
     stage="inventory"
     snapshot_id=None
+    def progress(value):
+        nonlocal stage
+        stage=value
+        with conn.begin():
+            if conn.execute(text("UPDATE host_scan_runs SET stage=:stage WHERE id=:id AND status='RUNNING'"),
+                            dict(stage=value,id=rid)).rowcount!=1:
+                raise RuntimeError("Scan ownership lost")
     try:
-        inventory=collector(config,settings)
-        stage="persist_inventory"
+        inventory=collector(config,settings,progress=progress) if collector is collect_managed else collector(config,settings)
+        progress("persist_inventory")
         snapshot_id=save_inventory(engine,config.host_key,inventory,scan_run_id=rid)
         stage="assessment"
         report=assess_snapshot(engine,snapshot_id,upstream_release=config.upstream_release)
-        stage="persist_assessment"
+        progress("persist_assessment")
         reasons=partial_reasons(report)
         status="PARTIAL" if reasons else "COMPLETED"
         report["partial_reasons"]=reasons

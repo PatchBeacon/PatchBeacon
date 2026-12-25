@@ -74,7 +74,7 @@ function hostRows(rows,compact=false){
     rows.map(h=>{
       const id=link(h.host_key,()=>go("host",{host_key:h.host_key}));
       return compact?[id,pill(statusOf(h)),date(h.last_assessed_at)]:[
-        id,h.hostname,pill(h.enabled?"enabled":"disabled"),pill(statusOf(h)),reasonSummary(h.partial_reasons),number(h.interval_minutes),
+        id,h.hostname,pill(h.enabled?"enabled":"disabled"),el("div",{},pill(statusOf(h)),h.last_status==="RUNNING"?el("div",{class:"muted"},t("scan_stage_"+h.last_stage)):h.last_error_code?el("div",{class:"muted"},t(h.last_error_code)):null),reasonSummary(h.partial_reasons),number(h.interval_minutes),
         date(h.next_scan_at),date(h.last_assessed_at),hostActions(h)];
     }));
 }
@@ -168,7 +168,7 @@ function tabs(items,current,change){
 }
 function historyTables(data,key){
   const box=el("div",{},panel("history",table(["time","trigger","status","partial_reason","stage","error_code","snapshot"],
-    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),reasonSummary(r.partial_reasons),dash(r.stage),dash(r.error_code),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
+    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),reasonSummary(r.partial_reasons),r.stage?t("scan_stage_"+r.stage):dash(null),r.error_code?t(r.error_code):dash(null),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
     panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
       data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
         number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),

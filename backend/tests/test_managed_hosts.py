@@ -219,6 +219,25 @@ with psycopg.connect(url,application_name="patchbeacon-scan-"+str(d["run_id"])) 
                 {"a":"patchbeacon-scan-"+str(result["run_id"])}).scalar_one()
         self.assertEqual(active,0)
 
+    def test_live_timeout_preserves_inventory_and_assessment(self):
+        from patchbeacon.managed_hosts import bounded_live
+        report=self.inventory.repository_report
+        report.repositories.append(dict(id="test-repo",enabled=True,kind="deb"))
+        with patch("patchbeacon.managed_hosts.run_with_deadline",
+                   side_effect=subprocess.TimeoutExpired("live",1)):
+            inventory=bounded_live(self.inventory,self.host,self.settings,None,1)
+        self.assertEqual(inventory.packages,self.inventory.packages)
+        self.assertEqual(report.mode,"cache_and_live")
+        self.assertIn("live_repository_timeout",report.issues)
+        self.assertEqual(report.repositories[0]["live_index_status"],"LIVE_CHECK_TIMEOUT")
+        run=scan_hosts(self.engine,self.settings,host_key=self.name,collector=lambda *_:inventory)[0]
+        self.assertEqual(run["status"],"PARTIAL")
+        self.assertIsNotNone(run["snapshot_id"])
+        self.assertIsNotNone(run["assessment_id"])
+        result=assessment_details(self.engine,run["assessment_id"])
+        self.assertIn("live_repository_timeout",result["summary"]["repository_observation"]["issues"])
+        self.assertEqual(result["summary"]["installed_packages"],1)
+
     def test_schedule_history_and_disable(self):
         self.assertEqual(list_hosts(self.engine)[0]["interval_minutes"],30)
         with self.assertRaises(ValueError):

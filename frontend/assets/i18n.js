@@ -1110,3 +1110,18 @@ Object.assign(strings, {
   version_rescan:["Run a new scan to obtain the version comparison.","Für den Versionsabgleich einen neuen Scan starten."],
   version_match_note:["The version check compares matching distributor rules against the reported installed source/binary version. Missing fix is a potential finding; it does not prove package origin or product stream. Confirmed vulnerability and repository availability remain separate. The installed version column uses the source version for source-package rules.","Der Versionsabgleich vergleicht passende Distributionsregeln mit der gemeldeten installierten Quell-/Binärpaketversion. Ein fehlender Fix ist ein möglicher Befund, kein Nachweis der Paketherkunft oder des Produktstreams. Bestätigte Betroffenheit und Repository-Verfügbarkeit bleiben separat. Bei Quellpaketregeln zeigt die Versionsspalte die Quellpaketversion."]
 });
+
+Object.assign(strings, {
+  scan_stage_inventory:["SSH and cached inventory","SSH und lokale Paketerfassung"],
+  scan_stage_installed_integrity:["Installed-file integrity","Integrität installierter Dateien"],
+  scan_stage_live_repositories:["Live repository verification","Live-Paketquellenprüfung"],
+  scan_stage_persist_inventory:["Saving inventory","Inventar speichern"],
+  scan_stage_assessment:["CVE version assessment","CVE-Versionsabgleich"],
+  scan_stage_persist_assessment:["Saving assessment and events","Bewertung und Ereignisse speichern"],
+  scan_stage_done:["Done","Abgeschlossen"],
+  live_repository_timeout:["Live repository time budget exceeded; cached inventory retained","Zeitbudget der Live-Paketquellenprüfung überschritten; Cache-Inventar erhalten"],
+  live_repository_worker_failed:["Live repository verification failed; cached inventory retained","Live-Paketquellenprüfung fehlgeschlagen; Cache-Inventar erhalten"],
+  LIVE_CHECK_TIMEOUT:["Live check timed out","Live-Prüfung: Zeitüberschreitung"],
+  LIVE_CHECK_ERROR:["Live check failed","Live-Prüfung fehlgeschlagen"],
+  host_timeout:["Host scan time limit exceeded","Hostscan: Zeitüberschreitung"]
+});
