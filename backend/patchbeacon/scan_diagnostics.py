@@ -41,7 +41,7 @@ def partial_reasons(report, *, unknown_count=None):
                 reasons.append(dict(code="repository_unverified",count=len(repos),
                     repositories=[dict(id=r.get("id"),status=r.get("live_index_status") or "UNKNOWN",
                         origins=[e.get("origin") for e in r.get("endpoints",[]) if e.get("origin")],
-                        suite=r.get("suite"),component=r.get("component"),trust_override=bool(r.get("trust_override"))) for r in repos[:50]]))
+                        suite=r.get("suite"),component=r.get("component"),manual_trust=r.get("manual_trust","automatic"),trust_override=bool(r.get("trust_override"))) for r in repos[:50]]))
     return reasons
 
 def saved_reasons(status, summary, counts):

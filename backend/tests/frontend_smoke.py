@@ -27,6 +27,12 @@ def seed(password):
             sid=conn.execute(text("""
                 SELECT id FROM linux_inventory_snapshots WHERE host_key='native-ci-host' ORDER BY id DESC LIMIT 1
             """)).scalar_one()
+            from patchbeacon.repository_inventory import endpoint
+            from sqlalchemy import bindparam
+            from sqlalchemy.dialects.postgresql import JSONB
+            conn.execute(text("""INSERT INTO linux_repositories(snapshot_id,ordinal,repository_id,details)
+                VALUES (:id,999999,\'browser-trust-ci\',:details)""").bindparams(bindparam("details",type_=JSONB)),
+                dict(id=sid,details=dict(id="browser-trust-ci",enabled=True,endpoints=[endpoint("https://archive.ubuntu.com/ubuntu")],kind="deb",suite="noble",component="main")))
             aid=persist_assessment(conn,dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),
                 distribution="ubuntu",release="24.04",findings=[dict(package=XSS,architecture="amd64",
                     package_ordinal=0,cve="CVE-2025-1234",status="UNKNOWN",vendor_source="ci-fixture",
@@ -160,6 +166,18 @@ def main():
                     native=page.locator("tr").filter(has_text="native-ci-host").first
                     native.get_by_role("button",name="Repositories",exact=True).click()
                     expect(page.get_by_role("heading",name="Package candidates",exact=True)).to_be_visible()
+                    expect(page.get_by_role("heading",name="Distribution repositories",exact=True)).to_be_visible()
+                    trustrow=page.locator("tr").filter(has_text="browser-trust-ci")
+                    trustrow.get_by_role("button",name="Change trust decision",exact=True).click()
+                    dialog.get_by_label("Administrative trust",exact=True).select_option("trusted")
+                    dialog.get_by_label("I confirm this repository decision",exact=True).check()
+                    dialog.get_by_role("button",name="Save",exact=True).click()
+                    expect(trustrow.get_by_text("Manually trusted",exact=True)).to_be_visible()
+                    trustrow.get_by_role("button",name="Change trust decision",exact=True).click()
+                    dialog.get_by_label("Administrative trust",exact=True).select_option("automatic")
+                    dialog.get_by_label("I confirm this repository decision",exact=True).check()
+                    dialog.get_by_role("button",name="Save",exact=True).click()
+                    expect(trustrow.get_by_text("Automatic",exact=True)).to_be_visible()
                     page.locator("#view").get_by_role("button",name="Packages",exact=True).click()
                     expect(page.locator("#view").get_by_role("heading",name="Packages",exact=True)).to_be_visible()
                     navigate(page,"Repositories")

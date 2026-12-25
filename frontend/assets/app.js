@@ -65,7 +65,7 @@ function reasonSummary(reasons){
     return el("div",{class:"partial-reason"},el("strong",{},description+(r.count!=null?" ("+number(r.count)+")":"")),
       context||details?el("div",{class:"muted"},[context,details].filter(Boolean).join(" · ")):null,
       r.issues?.length?el("ul",{},r.issues.map(x=>el("li",{},t(x)))):null,
-      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},[...(x.origins||[]),x.suite,x.component].filter(Boolean).join(" ")||dash(x.id)," — "+t(x.status),el("div",{class:"muted"},dash(x.id))))):null,
+      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},[...(x.origins||[]),x.suite,x.component].filter(Boolean).join(" ")||dash(x.id)," — "+t(x.status),el("div",{class:"muted"},dash(x.id),x.manual_trust&&x.manual_trust!=="automatic"?" · "+t("manual_trust_"+x.manual_trust):""))))):null,
       r.breakdown?.length?el("ul",{},r.breakdown.map(x=>el("li",{},t("finding_reason_"+x.reason)+": "+number(x.count)))):null);
   }));
 }
@@ -324,13 +324,22 @@ async function repoReport(snapshotId){
         admin()&&x.manual_trust_editable?button("edit_repository_trust",()=>repositoryTrustForm(snapshotId,x)):null),
       technical(x)]))));
   }
+  const decisions=new Map();
+  for(const repo of rows){
+    if(!decisions.has(repo.id))decisions.set(repo.id,new Set());
+    decisions.get(repo.id).add(repo.manual_trust||"automatic");
+  }
+  function candidateDecision(id){
+    const choices=decisions.get(id);
+    return choices?.has("untrusted")?"untrusted":choices?.size===1&&choices.has("trusted")?"trusted":"automatic";
+  }
   const candidateBox=panel("candidates"),filter=el("input",{type:"search","aria-label":t("package"),placeholder:t("package")});
   const container=el("div",{});let offset=0;
   function showCandidates(){
     const match=candidates.filter(x=>String(x.name).toLowerCase().includes(filter.value.toLowerCase()));
-    container.replaceChildren(table(["package","version","architecture","repo_id","artifact","availability","trust"],
+    container.replaceChildren(table(["package","version","architecture","repo_id","artifact","availability","trust","manual_trust"],
       match.slice(offset,offset+LIMIT).map(x=>[x.name,x.version,x.architecture,x.repository_id,pill(x.artifact_status),
-        pill(x.artifact_availability),pill(x.artifact_trust)])));
+        pill(x.artifact_availability),pill(x.artifact_trust),pill("manual_trust_"+candidateDecision(x.repository_id))])));
     pager(container,offset,LIMIT,match.slice(offset,offset+LIMIT).length,o=>{offset=o;showCandidates();});
   }
   filter.addEventListener("input",()=>{offset=0;showCandidates();});candidateBox.append(filter,container);showCandidates();result.append(candidateBox);
