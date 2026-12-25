@@ -67,3 +67,82 @@ class LinuxStorageTests(unittest.TestCase):
                     conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=:id"), {"id": snapshot})
                     conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=:id"), {"id": snapshot})
             engine.dispose()
+
+    def test_scoped_refresh_add_release_without_changed_archive_and_prune(self):
+        from patchbeacon.feed_scope import host_releases,required_scopes,source_scopes,prune_rules,rule_needed
+        from patchbeacon.linux_sources import SourceRule
+        from patchbeacon.package_matching import Rule
+        engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        prefix="scope-"+str(uuid4())
+        source=prefix
+        h26,h24,unknown,unregistered=(prefix+"-"+s for s in ("26","24","unknown","unregistered"))
+        hosts=(h26,h24,unknown,unregistered)
+        def add_host(key,enabled=True):
+            with engine.begin() as conn:
+                conn.execute(text("""
+                    INSERT INTO managed_hosts(host_key,hostname,username,identity_file,known_hosts,enabled)
+                    VALUES (:key,'example.org','monitor','fixture','fixture',:enabled)
+                """),dict(key=key,enabled=enabled))
+        def inv(key,release):
+            return save_inventory(engine,key,Inventory(detect_distribution("ID=ubuntu\\nVERSION_ID="+release),
+                "x86_64","6.17",[]))
+        def parse(data):
+            for release in data["releases"]:
+                yield SourceRule(Rule("CVE-2099-1234","ubuntu",release,"openssl","source","fixed","2"),{})
+        def releases():
+            with engine.connect() as conn:
+                return conn.execute(text("SELECT release FROM linux_package_rules WHERE source=:s ORDER BY release"),{"s":source}).scalars().all()
+        def filter_state():
+            with engine.connect() as conn:
+                return conn.execute(text("SELECT scope_filter FROM linux_feed_state WHERE source=:s"),{"s":source}).scalar_one()
+        try:
+            add_host(h26)
+            add_host(unknown)
+            inv(h26,"26.04")
+            inv(unregistered,"22.04")
+            with engine.connect() as conn:
+                scopes=required_scopes(host_releases(conn))
+            self.assertIn(("ubuntu","26.04"),scopes)
+            self.assertEqual(source_scopes("osv-ubuntu",{("ubuntu","26.04")}),{("ubuntu","26.04")})
+            self.assertFalse(source_scopes("osv-rhel",{("ubuntu","26.04")}))
+            self.assertTrue(rule_needed(Rule("CVE-2099-1234","rhel","9","x","binary","fixed","2",release_scope="major"),{("rhel","9.5")}))
+            self.assertFalse(rule_needed(Rule("CVE-2099-1234","rhel","9","x","binary","fixed","2"),{("rhel","9.5")}))
+            client=Client({"releases":["22.04","24.04","26.04"]})
+            url="https://example.org"
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=set()),0)
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes={("ubuntu","26.04")}),1)
+            self.assertEqual(releases(),["26.04"])
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes={("ubuntu","26.04")}),0)
+            self.assertIn("If-None-Match",client.headers)
+            add_host(h24,False)
+            inv(h24,"24.04")
+            with engine.connect() as conn:
+                own_hosts=[h for h in host_releases(conn) if h["host_key"].startswith(prefix)]
+                scopes=required_scopes(own_hosts)
+            self.assertEqual(scopes,{("ubuntu","26.04"),("ubuntu","24.04")})
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),2)
+            self.assertNotIn("If-None-Match",client.headers)
+            self.assertEqual(releases(),["24.04","26.04"])
+            self.assertEqual(filter_state(),[["ubuntu","24.04"],["ubuntu","26.04"]])
+            # A release upgrade changes the latest scope, not the historical inventory.
+            inv(h24,"26.04")
+            preview=prune_rules(engine)
+            self.assertTrue(any(r["source"]==source and r["release"]=="24.04" for r in preview["removable"]))
+            self.assertEqual(releases(),["24.04","26.04"])
+            result=prune_rules(engine,apply=True)
+            self.assertGreaterEqual(result["deleted"],1)
+            self.assertEqual(releases(),["26.04"])
+            self.assertIsNone(filter_state())
+            with engine.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_inventory_snapshots WHERE host_key=:h"),{"h":h24}).scalar_one(),2)
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_feed_snapshots WHERE source=:s"),{"s":source}).scalar_one(),1)
+            # If a new host needs the pruned version, the same archive must restore it.
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),2)
+            self.assertEqual(releases(),["24.04","26.04"])
+        finally:
+            with engine.begin() as conn:
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=:s"),{"s":source})
+                conn.execute(text("DELETE FROM managed_hosts WHERE host_key=ANY(:hosts)"),{"hosts":list(hosts)})
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE host_key=ANY(:hosts)"),{"hosts":list(hosts)})
+            engine.dispose()

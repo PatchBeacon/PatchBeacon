@@ -85,6 +85,12 @@ class OsvTests(unittest.TestCase):
         record["related"].append("CVE-2025-1235")
         self.assertTrue(all(not r.rule.scope_verified for r in record_rules(record,"rocky")))
 
+    def test_osv_scopes_skip_irrelevant_releases_before_rule_expansion(self):
+        record={"id":"UBUNTU-CVE-2026-1234","affected":[affected("Ubuntu:"+r+":LTS",
+            "openssl","pkg:deb/ubuntu/openssl?arch=source") for r in ("22.04","24.04","26.04")]}
+        self.assertEqual([x.rule.release for x in record_rules(record,"ubuntu",scopes={("ubuntu","26.04")})],["26.04"])
+        self.assertEqual(list(record_rules(record,"ubuntu",scopes={("rhel","9")})),[])
+
     def test_canonical_tar_archive(self):
         record={"id":"UBUNTU-CVE-2026-1234","affected":[affected("Ubuntu:26.04:LTS",
             "openssl","pkg:deb/ubuntu/openssl?arch=source")]}

@@ -53,7 +53,7 @@ def simple_fix(affected):
     fixed = events[1]["fixed"]
     return fixed if isinstance(fixed, str) and fixed and fixed != "0" else None
 
-def record_rules(record, distro):
+def record_rules(record, distro, *, scopes=None):
     identifier = record.get("id", "")
     if record.get("withdrawn") or not identifier.startswith(PREFIXES[distro]):
         return
@@ -75,6 +75,9 @@ def record_rules(record, distro):
         if not scope or not name:
             continue
         release, release_kind, variant = scope
+        if scopes is not None and (distro,release) not in scopes and not (
+                release_kind=='major' and any(d==distro and r.split('.',1)[0]==release for d,r in scopes)):
+            continue
         fixed = simple_fix(affected)
         qualifiers = parse_qs(urlsplit(pkg.get("purl", "")).query)
         arch = qualifiers.get("arch", [None])[0]
@@ -180,14 +183,14 @@ def archive_records(payload):
                 with archive.open(entry) as stream:
                     yield stream.read(MAX_ENTRY+1)
 
-def archive_rules(payload,distro):
+def archive_rules(payload,distro,*,scopes=None):
     for raw in archive_records(payload):
         limit=MAX_TAR_ENTRY if payload.startswith(b"\xfd7zXZ\x00") else MAX_ENTRY
         check_limit("json_member_bytes",len(raw),limit)
         record=strict_json(raw)
         if not isinstance(record,dict):
             raise ValueError("Invalid OSV record")
-        yield from record_rules(record,distro)
+        yield from record_rules(record,distro,scopes=scopes)
 
 OSV_SOURCES = {"osv-" + distro:
     ("https://storage.googleapis.com/osv-vulnerabilities/" + quote(ecosystem, safe="") + "/all.zip",

@@ -103,7 +103,8 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
             if state["last_modified"]:
                 headers["If-Modified-Since"] = state["last_modified"]
         limit=MAX_ARCHIVE_BYTES if archive else MAX_FEED_BYTES
-        LOG.info('Linux feed %s: downloading (limit %d MiB)',name,limit//1024**2)
+        LOG.info('Linux feed %s: downloading (limit %d MiB; host releases %s)',name,limit//1024**2,
+                 scope_filter if scope_filter is not None else "unrestricted")
         response = client.get(url, headers=headers, max_bytes=limit)
         now = datetime.now(timezone.utc)
         if response.status_code == 304:
@@ -119,7 +120,9 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
             count = 0
         else:
             data = response.content if archive else strict_json(response.content)
-            rows = (item for item in parser(data) if supported_release(item.rule.distribution,
+            # OSV can skip unrelated affected-package entries before expanding rules.
+            parsed=parser(data,scopes=scopes) if managed and name.startswith('osv-') else parser(data)
+            rows = (item for item in parsed if supported_release(item.rule.distribution,
                 item.rule.release, variant=item.rule.variant or "")
                 and (scopes is None or rule_needed(item.rule,scopes)))
             first = next(rows, None)

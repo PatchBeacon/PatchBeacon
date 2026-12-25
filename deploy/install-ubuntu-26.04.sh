@@ -19,6 +19,7 @@ CIDRS=()
 CERT=""
 KEY=""
 IMPORT=1
+PAUSE_MONITORING=0
 REVISION=""
 REUSE_SERVICE_ACCOUNT=0
 log(){ printf '\n[PatchBeacon] %s\n' "$*"; }
@@ -37,6 +38,7 @@ Usage: sudo bash install-ubuntu-26.04.sh [options]
   --revision SHA          Install a specific reviewed Git commit (fresh install only)
   --reuse-service-account Explicitly reuse a verified, unused local service user/group
   --no-initial-import     Enable timers without explicitly starting feed imports
+  --pause-monitoring      Install/update but leave all monitoring timers disabled
   --help                  Show help
 
 Default: HTTP on all IPv4 interfaces (0.0.0.0), with access restricted to connected private networks.
@@ -64,6 +66,7 @@ while (($#)); do
       --local-only) LOCAL_ONLY=1; shift;;
       --reuse-service-account) REUSE_SERVICE_ACCOUNT=1; shift;;
       --no-initial-import) IMPORT=0; shift;;
+      --pause-monitoring) PAUSE_MONITORING=1; IMPORT=0; shift;;
       --help|-h) usage; exit 0;;
       *) die "Unknown option: $1";;
     esac
@@ -521,8 +524,13 @@ fi
 rm -f "$old"
 log "Enabling scheduled monitoring and notification services"
 for timer in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-osv-sync.timer patchbeacon-host-scan.timer patchbeacon-notification.timer; do
-    systemctl enable --now "$timer"
+    if ((PAUSE_MONITORING)); then
+        systemctl disable --now "$timer"
+    else
+        systemctl enable --now "$timer"
+    fi
 done
+if ((PAUSE_MONITORING)); then log "Monitoring timers are disabled; enable them after maintenance."; fi
 if ((IMPORT)); then
     systemctl start --no-block patchbeacon-sync.service
     systemctl start --no-block patchbeacon-linux-sync.service patchbeacon-osv-sync.service
