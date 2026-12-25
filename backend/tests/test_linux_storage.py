@@ -146,3 +146,36 @@ class LinuxStorageTests(unittest.TestCase):
                 conn.execute(text("DELETE FROM managed_hosts WHERE host_key=ANY(:hosts)"),{"hosts":list(hosts)})
                 conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE host_key=ANY(:hosts)"),{"hosts":list(hosts)})
             engine.dispose()
+
+    def test_vex_overlay_exact_version_and_freshness(self):
+        from patchbeacon.ubuntu_vex import record_rules
+        from patchbeacon.osv_sources import record_rules as osv_rules
+        from test_ubuntu_vex import record,osv_record,VERSION
+        engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        name="vex-test-"+str(uuid4())
+        sources=(name,"vex-ubuntu")
+        snapshots=[]
+        try:
+            self.assertEqual(refresh_source(engine,Client(osv_record()),name,"https://example.org/osv",
+                lambda d:osv_rules(d,"ubuntu")),1)
+            self.assertEqual(refresh_source(engine,Client(record()),"vex-ubuntu","https://example.org/vex",
+                record_rules,scopes={("ubuntu","26.04")}),1)
+            for version,expected in ((VERSION,"VENDOR_INVESTIGATING"),("1.0-1","VENDOR_STATUS_UNCLEAR")):
+                sid=save_inventory(engine,name,Inventory(detect_distribution("ID=ubuntu\nVERSION_ID=26.04"),
+                    "x86_64","6.17",[Package("amd64-microcode",version,"amd64","amd64-microcode",version)]))
+                snapshots.append(sid)
+                findings=assess_snapshot(engine,sid)["findings"]
+                self.assertEqual(len(findings),1)
+                self.assertEqual(findings[0]["version_match"],expected)
+                self.assertEqual(findings[0]["status"],"UNKNOWN")
+                self.assertEqual(bool(findings[0]["vendor_status_evidence"]),version==VERSION)
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE linux_feed_state SET checked_at=now()-interval '2 days' WHERE source='vex-ubuntu'"))
+            self.assertEqual(assess_snapshot(engine,snapshots[0])["findings"][0]["version_match"],"VENDOR_STATUS_UNCLEAR")
+        finally:
+            with engine.begin() as conn:
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=ANY(:sources)"),{"sources":list(sources)})
+                conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
+            engine.dispose()

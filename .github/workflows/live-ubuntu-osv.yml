@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'backend/patchbeacon/osv_sources.py'
+      - 'backend/patchbeacon/ubuntu_vex.py'
       - 'backend/tests/live_ubuntu_osv.py'
       - '.github/workflows/live-ubuntu-osv.yml'
   workflow_dispatch:
@@ -14,7 +15,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout exact commit
         shell: bash
@@ -38,3 +39,6 @@ jobs:
       - name: Validate real Ubuntu OSV archive and release coverage
         working-directory: backend
         run: python tests/live_ubuntu_osv.py
+      - name: Validate Canonical VEX archive
+        working-directory: backend
+        run: python tests/live_ubuntu_vex.py

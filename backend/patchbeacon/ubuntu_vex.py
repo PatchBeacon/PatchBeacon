@@ -49,7 +49,7 @@ def source_product(purl):
 def record_rules(record,*,scopes=None):
     if not isinstance(record,dict):
         raise ValueError("Invalid VEX record")
-    meta=record.get("metadata",{})
+    meta=record.get("metadata",record)
     if not isinstance(meta,dict) or meta.get("author")!="Canonical Ltd.":
         return
     identifier=str(meta.get("@id","")).rstrip("/").rsplit("/",1)[-1].removesuffix(".json")
@@ -57,7 +57,7 @@ def record_rules(record,*,scopes=None):
         return
     seen=set()
     for statement in record.get("statements",[]):
-        if not isinstance(statement,dict) or statement.get("vulnerability",{}).get("name")!=identifier:
+        if not isinstance(statement,dict) or not isinstance(statement.get("vulnerability"),dict) or statement["vulnerability"].get("name")!=identifier:
             continue
         state=statement_state(statement)
         if state is None:

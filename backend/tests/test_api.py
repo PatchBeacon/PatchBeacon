@@ -191,7 +191,7 @@ class APITests(unittest.TestCase):
             [Package("openssl","1.0-1","amd64","openssl","1.0-1")]))
         specs=[("UNKNOWN","FIX_MET"),("UNKNOWN","FIX_NEEDED"),("UNKNOWN","VERSION_UNDETERMINED"),
                ("PATCHED",None),("NOT_AFFECTED",None),("VULNERABLE","FIX_MET"),
-               ("UNKNOWN",None),("PATCHED","FIX_NEEDED")]
+               ("UNKNOWN",None),("PATCHED","FIX_NEEDED"),("UNKNOWN","VENDOR_INVESTIGATING"),("UNKNOWN","NO_FIX_AVAILABLE"),("UNKNOWN","FIX_DEFERRED")]
         try:
             findings=[dict(package_ordinal=0,package="openssl",architecture="amd64",
                 cve="CVE-2099-"+str(1234000+(0 if i==1 else i)),status=status,
@@ -199,8 +199,8 @@ class APITests(unittest.TestCase):
                 for i,(status,match) in enumerate(specs)]
             with self.engine.begin() as conn:
                 aid=persist_assessment(conn,dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),findings=findings))
-            for view,expected in (("open",{1,2,5,6,7}),("actionable",{1,5,7}),
-                ("unresolved",{2,6}),("resolved",{0,3,4}),("all",set(range(8)))):
+            for view,expected in (("open",{1,2,5,6,7,8,9,10}),("actionable",{1,5,7,9,10}),
+                ("unresolved",{2,6,8}),("resolved",{0,3,4}),("all",set(range(11)))):
                 params=dict(finding_view=view,limit=100)
                 r=self.client.get(self.base+"/findings",params=dict(params,host_key=self.host),headers=self.v)
                 self.assertEqual(r.status_code,200,r.text)
@@ -209,6 +209,8 @@ class APITests(unittest.TestCase):
                 self.assertEqual(r.status_code,200,r.text)
                 self.assertEqual(r.json()["matching_count"],len(expected))
                 self.assertEqual({x["fixture"] for x in r.json()["findings"]},expected)
+            r=self.client.get(self.base+"/findings",params=dict(version_match="VENDOR_INVESTIGATING",host_key=self.host),headers=self.v)
+            self.assertEqual([x["details"]["fixture"] for x in r.json()],[8])
             r=self.client.get(self.base+"/findings",params=dict(finding_view="open",host_key=self.host,cve="CVE-2099-1234000"),headers=self.v)
             self.assertEqual([x["details"]["fixture"] for x in r.json()],[1])
         finally:
