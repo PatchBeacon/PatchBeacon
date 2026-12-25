@@ -10,6 +10,7 @@ on:
       - '.github/workflows/backend.yml'
   pull_request:
     paths:
+      - 'frontend/**'
       - 'backend/**'
       - 'config/**'
       - '.github/workflows/backend.yml'
@@ -57,6 +58,15 @@ jobs:
           git fetch --depth=1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check JavaScript module syntax before backend tests
+        working-directory: .
+        shell: bash
+        run: |
+          set -eu
+          for file in frontend/assets/*.js; do
+            echo "Checking $file"
+            node --input-type=module --check < "$file"
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

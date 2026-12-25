@@ -23,13 +23,13 @@
   <main id="main" tabindex="-1">
     <section id="login" class="login-layout">
       <div class="login-intro"><div class="eyebrow">PATCHBEACON / 01</div><h1 data-i18n="welcome">Know what needs patching.</h1><p data-i18n="intro">Monitor Linux hosts, vulnerability evidence and trusted package availability from one place.</p><div class="login-note" data-i18n="onprem">Self-hosted. Agentless. Evidence-driven.</div></div>
-      <form id="login-form" class="panel login-form">
+      <form id="login-form" class="panel login-form" method="post">
         <h2 data-i18n="login">Sign in</h2>
         <p class="muted" data-i18n="login_hint">Use your local PatchBeacon account.</p>
-        <label><span data-i18n="username">Username</span><input name="username" required maxlength="64" autocomplete="username"></label>
-        <label><span data-i18n="password">Password</span><input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
-        <button type="submit" data-i18n="login">Sign in</button>
-        <p id="login-error" class="error" role="alert"></p>
+        <label><span data-i18n="username">Username</span><input name="username" disabled required maxlength="64" autocomplete="username"></label>
+        <label><span data-i18n="password">Password</span><input name="password" type="password" disabled required maxlength="256" autocomplete="current-password"></label>
+        <button type="submit" disabled data-i18n="login">Sign in</button>
+        <p id="login-error" class="error" role="alert">Frontend not ready. If this message remains, reload the page or contact your administrator. / Weboberfläche nicht bereit. Falls diese Meldung bestehen bleibt, Seite neu laden oder Administrator kontaktieren.</p>
       </form>
     </section>
     <div id="workspace" class="workspace" hidden>

@@ -51,7 +51,7 @@ def seed(password):
 def login(page,user,password):
     page.get_by_label("Username",exact=True).fill(user)
     page.get_by_label("Password",exact=True).fill(password)
-    page.get_by_role("button",name="Sign in",exact=True).click()
+    page.get_by_label("Password",exact=True).press("Enter")
     expect(page.locator("#page-title")).to_have_text("Overview")
     expect(page.locator("#view")).to_have_attribute("aria-busy","false")
 
@@ -96,7 +96,17 @@ def main():
                     page=context.new_page()
                     errors=[]
                     page.on("pageerror",lambda e:errors.append(str(e)))
+                    # A failed module must visibly block credential submission.
+                    broken=context.new_page()
+                    broken.route("**/assets/app.js",lambda route:route.abort())
+                    broken.goto(BASE+"/")
+                    expect(broken.locator("#login-error")).to_contain_text("Frontend not ready")
+                    expect(broken.get_by_label("Password",exact=True)).to_be_disabled()
+                    expect(broken.get_by_role("button",name="Sign in",exact=True)).to_be_disabled()
+                    broken.close()
                     page.goto(BASE+"/")
+                    expect(page.get_by_label("Password",exact=True)).to_be_enabled()
+                    expect(page.locator("#login-error")).to_be_empty()
                     login(page,"browser-admin",password)
                     screenshots=Path(os.environ["RUNNER_TEMP"])/"patchbeacon-ui"
                     screenshots.mkdir(exist_ok=True)

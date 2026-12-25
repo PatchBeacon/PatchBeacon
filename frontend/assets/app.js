@@ -65,7 +65,7 @@ function reasonSummary(reasons){
     return el("div",{class:"partial-reason"},el("strong",{},description+(r.count!=null?" ("+number(r.count)+")":"")),
       context||details?el("div",{class:"muted"},[context,details].filter(Boolean).join(" · ")):null,
       r.issues?.length?el("ul",{},r.issues.map(x=>el("li",{},t(x)))):null,
-      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},[...(x.origins||[]),x.suite,x.component].filter(Boolean).join(" ")||dash(x.id)," — "+t(x.status),el("div",{class:"muted"},dash(x.id),x.manual_trust&&x.manual_trust!=="automatic"?" · "+t("manual_trust_"+x.manual_trust):""))))):null,
+      r.repositories?.length?el("ul",{},r.repositories.map(x=>el("li",{},[...(x.origins||[]),x.suite,x.component].filter(Boolean).join(" ")||dash(x.id)," — "+t(x.status),el("div",{class:"muted"},dash(x.id),x.manual_trust&&x.manual_trust!=="automatic"?" · "+t("manual_trust_"+x.manual_trust):"")))):null,
       r.breakdown?.length?el("ul",{},r.breakdown.map(x=>el("li",{},t("finding_reason_"+x.reason)+": "+number(x.count)))):null);
   }));
 }
@@ -478,3 +478,7 @@ $("theme").addEventListener("click",()=>{state.theme=state.theme==="dark"?"light
 $("modal-close").addEventListener("click",closeModal);
 $("modal").addEventListener("close",()=>{if(!$("modal").open)$("modal-body").replaceChildren();});
 refreshLanguage();
+// Enable credentials only after all initialization and handlers succeeded.
+// A failed module load leaves the static startup warning visible.
+for(const input of $("login-form").querySelectorAll("input,button[type=submit]"))input.disabled=false;
+$("login-error").textContent="";
