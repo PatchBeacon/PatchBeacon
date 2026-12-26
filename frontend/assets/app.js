@@ -10,7 +10,7 @@ const canScan=()=>["admin","operator"].includes(state.user?.role);
 const statuses=[["","all"],...["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"].map(x=>[x,x])];
 const link=(label,fn)=>{const b=button("detail",fn,"link");b.textContent=String(label);return b;};
 const hostPath=k=>"/hosts/"+segment(k);
-const statusOf=h=>h.scan_requested?"queued":h.last_status||"not_scanned";
+const statusOf=h=>h.last_status==="RUNNING"?"RUNNING":h.scan_requested?"queued":h.last_status||"not_scanned";
 const pageOffset=()=>Number(state.params.offset)||0;
 let loginGeneration=0;
 

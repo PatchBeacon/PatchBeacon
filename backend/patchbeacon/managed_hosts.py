@@ -299,7 +299,20 @@ def scan_status(report):
     return "PARTIAL" if partial_reasons(report) else "COMPLETED"
 
 def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
+    from .storage_policy import guard_storage, StorageLimitReached
     rid,config=claim(conn,host,trigger)
+    # Claim the queued request before preflight. Otherwise a blocked job is
+    # never represented in history and the UI indefinitely says "queued".
+    try:
+        with conn.begin():
+            guard_storage(settings,conn)
+    except (StorageLimitReached,OSError) as exc:
+        code=type(exc).__name__
+        LOG.warning("Managed scan %s blocked during storage preflight (%s)",rid,code)
+        with conn.begin():
+            finish(conn,rid,config,"FAILED","storage_preflight",code)
+        return dict(run_id=rid,host_key=config.host_key,status="FAILED",
+                    stage="storage_preflight",error_code=code,snapshot_id=None,assessment_id=None)
     if collector is collect_managed:
         return supervised_scan(conn,rid,config,settings)
     return execute_claimed(engine,conn,rid,config,settings,collector=collector)
@@ -359,6 +372,7 @@ def scan_one(engine,settings,host_key,trigger,collector):
                 return None
             return execute_scan(engine,conn,row,'manual' if row['scan_requested'] else trigger,settings,collector=collector)
     except SchedulerBusy:
+        LOG.info("Managed host %s skipped: host lock busy",host_key)
         if trigger=="manual":
             raise
         return None
@@ -386,6 +400,7 @@ def scan_hosts(engine,settings,*,host_key=None,limit=None,workers=None,collector
         # for the short-lived inventory/assessment transactions as well.
         results=[]
         if not keys:
+            LOG.info("No enabled managed hosts due for a scan")
             return results
         parallel=min(workers,len(keys))
         worker_settings=dc_replace(settings,requests_per_second=settings.requests_per_second/parallel) if isinstance(settings,Settings) else settings

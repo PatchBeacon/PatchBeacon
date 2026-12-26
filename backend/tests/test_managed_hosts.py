@@ -138,6 +138,23 @@ class ManagedTests(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.execute(text("UPDATE managed_hosts SET next_scan_at=now() WHERE host_key=:host"),{"host":self.name})
 
+    def test_queued_scan_storage_failure_is_recorded(self):
+        from patchbeacon.storage_policy import StorageLimitReached
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE managed_hosts SET scan_requested=true,next_scan_at=now()+interval '1 day' WHERE host_key=:h"),{"h":self.name})
+        with patch("patchbeacon.storage_policy.guard_storage",side_effect=StorageLimitReached("test")):
+            runs=scan_hosts(self.engine,self.settings,collector=lambda *_:self.fail("Collector must not run"))
+        self.assertEqual(len(runs),1)
+        self.assertEqual(runs[0]["status"],"FAILED")
+        self.assertEqual(runs[0]["stage"],"storage_preflight")
+        self.assertEqual(runs[0]["error_code"],"StorageLimitReached")
+        host=next(h for h in list_hosts(self.engine) if h["host_key"]==self.name)
+        self.assertFalse(host["scan_requested"])
+        self.assertEqual(host["last_status"],"FAILED")
+        self.assertEqual(host["last_error_code"],"StorageLimitReached")
+        self.due()
+        self.assertEqual(scan_hosts(self.engine,self.settings,collector=self.collector)[0]["status"],"PARTIAL")
+
     def test_storage_history_cleanup_preserves_latest_and_notification_evidence(self):
         from patchbeacon.storage_policy import prune_storage
         data={self.name:{"CVE-2099-1111":{"releases":{"bookworm":{"status":"resolved","fixed_version":"1.0-1"}}}}}

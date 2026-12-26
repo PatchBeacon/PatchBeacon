@@ -1112,6 +1112,7 @@ Object.assign(strings, {
 });
 
 Object.assign(strings, {
+  scan_stage_storage_preflight:["Storage preflight","Speicherplatzprüfung"],
   scan_stage_inventory:["SSH and cached inventory","SSH und lokale Paketerfassung"],
   scan_stage_installed_integrity:["Installed-file integrity","Integrität installierter Dateien"],
   scan_stage_live_repositories:["Live repository verification","Live-Paketquellenprüfung"],

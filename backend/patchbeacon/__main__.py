@@ -142,7 +142,7 @@ def main():
                 return 0
             finally:
                 engine.dispose()
-        if args.command in ("sync","sync-linux","sync-osv","sync-fedora","scan-managed","scan-host") or (args.command=="assess-host" and args.store):
+        if args.command in ("sync","sync-linux","sync-osv","sync-fedora","scan-host") or (args.command=="assess-host" and args.store):
             engine=make_engine(settings.database_url)
             try:
                 with engine.connect() as conn:
@@ -201,6 +201,7 @@ def main():
                     except SchedulerBusy:
                         if args.host_key:
                             raise
+                        logging.getLogger(__name__).info("Scheduled scan batch skipped: scheduler lock busy")
                         print(json.dumps({"skipped":"scheduler_busy"}))
                         return 0
                     print(json.dumps(result,indent=2,default=str))
