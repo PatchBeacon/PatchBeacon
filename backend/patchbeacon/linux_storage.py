@@ -20,6 +20,7 @@ from .release_policy import supported_release, require_supported
 from .repository_intelligence import save_report
 from .feed_scope import LOCK_ID, host_releases, required_scopes, source_scopes, rule_needed, prune_rules
 from .storage_policy import guard_storage, StorageLimitReached
+from .rule_projection import replace_projection
 
 LOG = logging.getLogger(__name__)
 MAX_FEED_BYTES = 256 * 1024 * 1024
@@ -142,29 +143,8 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
             if sid is None:
                 sid=conn.execute(text("SELECT id FROM linux_feed_snapshots WHERE source=:source AND sha256=:digest"),
                                  dict(source=name,digest=digest)).scalar_one()
-            conn.execute(text("DELETE FROM linux_package_rules WHERE source=:source"), {"source": name})
-            query = text("""
-                INSERT INTO linux_package_rules (source, snapshot_id, distribution, release,
-                    package, cve, package_kind, rule, details)
-                VALUES (:source, :snapshot_id, :distribution, :release, :package,
-                    :cve, :package_kind, :rule, :details)
-            """).bindparams(bindparam("rule", type_=JSONB), bindparam("details", type_=JSONB))
             from itertools import chain
-            batch, count = [], 0
-            for item in chain((first,), rows):
-                rule = item.rule
-                batch.append(dict(source=name, snapshot_id=sid, distribution=rule.distribution,
-                                  release=rule.release, package=rule.package, cve=rule.cve,
-                                  package_kind=rule.package_kind, rule=asdict(rule), details=item.raw))
-                if len(batch) == 1000:
-                    guard_storage(settings,conn)
-                    conn.execute(query, batch)
-                    count += len(batch)
-                    batch.clear()
-            if batch:
-                guard_storage(settings,conn)
-                conn.execute(query, batch)
-                count += len(batch)
+            count=replace_projection(conn,name,sid,chain((first,),rows),settings)
         guard_storage(settings,conn)
         conn.execute(text("""
             INSERT INTO linux_feed_state (source, snapshot_id, etag, last_modified, checked_at,scope_filter)
@@ -206,7 +186,7 @@ def synchronize_linux(settings, sources=None, *, archive=False):
 def rules_for(connection, distro, package):
     rows = connection.execute(text("""
         SELECT r.rule, s.checked_at FROM linux_package_rules r
-        JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+        JOIN linux_feed_state s ON s.source=r.source
         WHERE r.distribution=:distribution AND r.release=:release
           AND ((r.package_kind='binary' AND r.package=:binary)
             OR (r.package_kind='source' AND r.package=:source))

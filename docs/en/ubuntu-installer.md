@@ -87,3 +87,5 @@ The separate `patchbeacon-osv-sync.timer` imports the configured OSV distributio
 Ubuntu OSV sync uses Canonical's original compressed archive (`https://security-metadata.canonical.com/osv/osv-all.tar.xz`); other distributions retain ZIP support. Archive downloads are capped at 512 MiB, expanded contents at 12 GiB and individual entries at 64 MiB; no files are extracted to disk. Provision sufficient RAM and database storage. Logs include safe failure reasons such as size limits, invalid archives or HTTP status. Failed imports preserve the last successful rules.
 
 For database maintenance, use `--pause-monitoring` to install/update the backend, migrations and web UI without enabling monitoring timers or starting initial imports. Explicitly enable timers after maintenance. Stop the API separately for exclusive table maintenance. See managed hosts for `prune-linux-rules`.
+
+The installer now creates database backups only for actual schema changes on nonempty databases. It conservatively checks for backup capacity plus a 5 GiB reserve. Existing backups are never automatically deleted. Python package installs use no persistent pip download cache.

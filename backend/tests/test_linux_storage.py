@@ -120,7 +120,7 @@ class LinuxStorageTests(unittest.TestCase):
                 own_hosts=[h for h in host_releases(conn) if h["host_key"].startswith(prefix)]
                 scopes=required_scopes(own_hosts)
             self.assertEqual(scopes,{("ubuntu","26.04"),("ubuntu","24.04")})
-            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),2)
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),1)
             self.assertNotIn("If-None-Match",client.headers)
             self.assertEqual(releases(),["24.04","26.04"])
             self.assertEqual(filter_state(),[["ubuntu","24.04"],["ubuntu","26.04"]])
@@ -312,4 +312,52 @@ class LinuxStorageTests(unittest.TestCase):
                     conn.execute(text(f"DELETE FROM {table} WHERE source=ANY(:sources)"),{"sources":list(sources)})
                 conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
                 conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
+            engine.dispose()
+
+    def test_incremental_projection_and_archive_policy(self):
+        from types import SimpleNamespace
+        from patchbeacon.storage_policy import prune_storage,storage_report
+        engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        source="delta-"+str(uuid4())
+        url="https://example.org"
+        def data(version,extra=False):
+            out={"openssl":{"CVE-2099-1111":{"releases":{"bookworm":{"status":"resolved","fixed_version":version}}},
+                            "CVE-2099-1112":{"releases":{"bookworm":{"status":"resolved","fixed_version":"2"}}}}}
+            if extra:
+                out["openssl"]["CVE-2099-1113"]={"releases":{"bookworm":{"status":"resolved","fixed_version":"3"}}}
+            return out
+        def rows():
+            with engine.connect() as conn:
+                return {r["cve"]:dict(r) for r in conn.execute(text("SELECT id,cve,snapshot_id FROM linux_package_rules WHERE source=:s"),{"s":source}).mappings()}
+        try:
+            settings=SimpleNamespace(retain_linux_feed_payloads=True,storage_min_free_mib=0,storage_min_free_percent=0)
+            self.assertEqual(refresh_source(engine,Client(data("1")),source,url,debian_rules,settings=settings),2)
+            old=rows()
+            self.assertEqual(refresh_source(engine,Client(data("4",True)),source,url,debian_rules),2)
+            new=rows()
+            self.assertEqual(old["CVE-2099-1112"],new["CVE-2099-1112"])
+            self.assertNotEqual(old["CVE-2099-1111"]["id"],new["CVE-2099-1111"]["id"])
+            with engine.connect() as conn:
+                payloads=conn.execute(text("SELECT compressed_payload IS NOT NULL FROM linux_feed_snapshots WHERE source=:s ORDER BY id"),{"s":source}).scalars().all()
+                self.assertEqual(payloads,[True,False])
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_package_rules r JOIN linux_feed_state s ON s.source=r.source WHERE r.source=:s"),{"s":source}).scalar_one(),3)
+            preview=prune_storage(engine)
+            self.assertGreaterEqual(preview["obsolete_feed_payloads"]["payloads"],1)
+            prune_storage(engine,apply=True)
+            with engine.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_feed_snapshots WHERE source=:s"),{"s":source}).scalar_one(),2)
+                self.assertEqual(conn.execute(text("SELECT count(compressed_payload) FROM linux_feed_snapshots WHERE source=:s"),{"s":source}).scalar_one(),0)
+            self.assertEqual(rows(),new)
+            report=storage_report(engine,settings)
+            self.assertGreater(report["database_bytes"],0)
+            self.assertTrue(report["filesystems"])
+            # Removal of a rule does not rewrite either retained rule.
+            delta=data("4",True)
+            del delta["openssl"]["CVE-2099-1111"]
+            self.assertEqual(refresh_source(engine,Client(delta),source,url,debian_rules),0)
+            self.assertEqual(rows(),{k:v for k,v in new.items() if k!="CVE-2099-1111"})
+        finally:
+            with engine.begin() as conn:
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=:s"),{"s":source})
             engine.dispose()

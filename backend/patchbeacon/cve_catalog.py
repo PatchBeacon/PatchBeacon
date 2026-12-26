@@ -29,7 +29,7 @@ WITH csaf AS (
         'Linux: '||r.source AS source,0::bigint AS advisory_count,
         count(*)::bigint AS rule_count
     FROM linux_package_rules r
-    JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+    JOIN linux_feed_state s ON s.source=r.source
     WHERE r.cve ~ '^CVE-[0-9]{4}-[0-9]{4,}$'
       AND (CAST(:cve AS text) IS NULL OR r.cve=:cve)
     GROUP BY r.cve,r.source

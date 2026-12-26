@@ -44,20 +44,20 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             # CVE, so open vendor states may be shown as publisher workflow
             # (not proof of applicability to the installed version).
             for v in conn.execute(text("""
-                SELECT p.ordinal,r.rule,r.details,s.checked_at,r.snapshot_id,r.id
+                SELECT p.ordinal,r.rule,r.details,s.checked_at,s.snapshot_id,r.id
                 FROM linux_inventory_packages p
                 JOIN linux_package_rules r ON r.distribution='ubuntu'
                     AND r.release=:release AND r.package_kind='source'
                     AND r.package=p.source_name AND r.source='vex-ubuntu'
                     AND (r.rule->>'observed_affected_version'=p.source_version
                       OR EXISTS (SELECT 1 FROM linux_package_rules o
-                        JOIN linux_feed_state os ON os.source=o.source AND os.snapshot_id=o.snapshot_id
+                        JOIN linux_feed_state os ON os.source=o.source
                         WHERE o.distribution=r.distribution AND o.release=r.release
                           AND o.package=r.package AND o.package_kind='source' AND o.cve=r.cve
                           AND o.source='osv-ubuntu' AND o.rule->>'fixed_version' IS NULL
                           AND o.details#>>'{affected,package,purl}'=r.details->>'product'
                           AND os.checked_at BETWEEN :old AND :future))
-                JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+                JOIN linux_feed_state s ON s.source=r.source
                 WHERE p.snapshot_id=:id AND s.checked_at BETWEEN :old AND :future
             """),dict(release=distro.release,id=snapshot_id,old=now-timedelta(hours=24),
                       future=now+timedelta(minutes=5))).mappings():
@@ -70,14 +70,14 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         matches = conn.execute(text("""
             SELECT p.ordinal, p.name, p.version, p.architecture, p.source_name,
                    p.source_version, p.vendor, r.rule, r.details AS rule_details, s.checked_at, s.source,
-                   r.snapshot_id AS feed_snapshot_id, r.id AS rule_id
+                   s.snapshot_id AS feed_snapshot_id, r.id AS rule_id
             FROM linux_inventory_packages p
             JOIN linux_package_rules r ON ((r.distribution=:distribution AND (r.release=:release OR
                 (r.rule->>'release_scope'='major' AND r.release=split_part(:release, '.', 1))))
                 OR (r.distribution=:parent AND r.release=:parent_release))
               AND ((r.package_kind='binary' AND r.package=p.name)
                 OR (r.package_kind='source' AND r.package=p.source_name))
-            JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+            JOIN linux_feed_state s ON s.source=r.source
             WHERE p.snapshot_id=:id AND r.source<>'vex-ubuntu'
             ORDER BY p.ordinal, r.cve, r.id
         """), dict(distribution=distro.id, release=distro.release, id=snapshot_id, parent=parent, parent_release=parent_release)).mappings()
@@ -164,7 +164,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                          """)).mappings()]
         scope_rule_sources = conn.execute(text("""
             SELECT DISTINCT r.source FROM linux_package_rules r
-            JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+            JOIN linux_feed_state s ON s.source=r.source
             WHERE r.distribution=:distribution
               AND (r.release=:release OR (r.rule->>'release_scope'='major'
                     AND r.release=split_part(:release,'.',1)))

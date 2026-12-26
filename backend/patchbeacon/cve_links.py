@@ -71,7 +71,7 @@ def links_for_cve(engine,cve,*,assessment_id=None):
         distros=conn.execute(text("""
             SELECT DISTINCT r.distribution,r.release,r.details->>'advisory_id' AS advisory_id,
                 r.rule->>'source' AS rule_url
-            FROM linux_package_rules r JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
+            FROM linux_package_rules r JOIN linux_feed_state s ON s.source=r.source
             WHERE r.cve=:cve ORDER BY r.distribution,r.release,advisory_id,rule_url LIMIT 500
         """),dict(cve=cve)).mappings().all()
         historical=[]
