@@ -28,7 +28,7 @@ def main():
                 for f in FINDINGS:
                     aid=conn.execute(text("""
                         INSERT INTO host_assessments(host_key,snapshot_id,assessed_at,summary,status_counts,finding_count)
-                        VALUES (:host,:sid,now(),'{}'::jsonb,'{"UNKNOWN":1}'::jsonb,1) RETURNING id
+                        VALUES (:host,:sid,now(),'{}'::jsonb,jsonb_build_object('UNKNOWN',1),1) RETURNING id
                     """),dict(host=HOST,sid=sid)).scalar_one()
                     conn.execute(text("""
                         INSERT INTO host_assessment_findings(assessment_id,ordinal,package_ordinal,package,architecture,cve,status,vendor_source,details)
