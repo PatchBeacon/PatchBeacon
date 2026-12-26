@@ -20,6 +20,9 @@ host_timeout_seconds = 600
 [storage]
 # Stop write-heavy work if available space falls below either reserve.
 min_free_mib = 5120
+# Separate floor for automatically monitored /tmp (often a small tmpfs).
+# Explicit paths, including /tmp if listed, use the persistent-storage floor.
+tmp_min_free_mib = 128
 min_free_percent = 10
 # Additional absolute local filesystem paths for data/WAL/tablespace volumes.
 paths = ["/"]

@@ -12,21 +12,23 @@ class StorageLimitReached(RuntimeError):
     """Stop a write-heavy operation before available space becomes critical."""
 
 def filesystem_report(settings):
-    paths=list(getattr(settings,"storage_paths",("/",)))
-    if Path("/tmp").is_dir():
-        paths.append("/tmp")
-    # Common local package installation path. Explicit paths cover custom
-    # volumes; the local collector cannot measure an external DB filesystem.
+    # The scratch filesystem may be a small tmpfs. The persistent-storage
+    # floor must not make an otherwise empty scratch mount unusable.
+    paths={p:"persistent" for p in getattr(settings,"storage_paths",("/",))}
     if Path("/var/lib/postgresql").is_dir():
-        paths.append("/var/lib/postgresql")
+        paths["/var/lib/postgresql"]="persistent"
+    if Path("/tmp").is_dir():
+        paths.setdefault("/tmp","temporary")
     result=[]
-    for path in dict.fromkeys(paths):
+    for path,kind in paths.items():
         v=os.statvfs(path)
         capacity=v.f_blocks*v.f_frsize
         available=v.f_bavail*v.f_frsize
-        reserve=max(getattr(settings,"storage_min_free_mib",5120)*MIB,
+        minimum=(getattr(settings,"storage_tmp_min_free_mib",128) if kind=="temporary"
+                 else getattr(settings,"storage_min_free_mib",5120))
+        reserve=max(minimum*MIB,
                     capacity*getattr(settings,"storage_min_free_percent",10)/100)
-        result.append(dict(path=path,capacity_bytes=capacity,available_bytes=available,
+        result.append(dict(path=path,kind=kind,capacity_bytes=capacity,available_bytes=available,
                            reserve_bytes=int(reserve),below_reserve=available<reserve))
     return result
 

@@ -19,6 +19,7 @@ class Settings:
     storage_max_database_mib: int = 0
     storage_paths: tuple[str,...] = ('/',)
     retain_linux_feed_payloads: bool = False
+    storage_tmp_min_free_mib: int = 128
 
 def load_settings(path: str | None = None) -> Settings:
     config_path = Path(path or os.environ.get("PATCHBEACON_CONFIG", "/etc/patchbeacon/config.toml"))
@@ -46,11 +47,13 @@ def load_settings(path: str | None = None) -> Settings:
         raise ValueError('Host timeout must be 30..3600 seconds')
     storage=config.get('storage',{})
     minimum=storage.get('min_free_mib',5120)
+    tmp_minimum=storage.get('tmp_min_free_mib',128)
     percent=storage.get('min_free_percent',10)
     maximum=storage.get('max_database_mib',0)
     paths=storage.get('paths',['/'])
     retain=storage.get('retain_linux_feed_payloads',False)
     if (type(minimum) is not int or not 0<=minimum<=1048576 or
+        type(tmp_minimum) is not int or not 0<=tmp_minimum<=1048576 or
         type(percent) is not int or not 0<=percent<=90 or
         type(maximum) is not int or not 0<=maximum<=1073741824 or
         not isinstance(paths,list) or not paths or len(paths)>16 or
@@ -63,5 +66,5 @@ def load_settings(path: str | None = None) -> Settings:
         timeout_seconds=timeout,
         requests_per_second=rate, scan_workers=workers, scan_batch_size=batch, scan_timeout_seconds=deadline,
         storage_min_free_mib=minimum,storage_min_free_percent=percent,storage_max_database_mib=maximum,
-        storage_paths=tuple(paths),retain_linux_feed_payloads=retain,
+        storage_paths=tuple(paths),retain_linux_feed_payloads=retain,storage_tmp_min_free_mib=tmp_minimum,
     )
