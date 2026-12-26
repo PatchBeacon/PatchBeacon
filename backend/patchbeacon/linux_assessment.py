@@ -7,7 +7,7 @@ from .linux_inventory import Distribution, Package
 from .release_policy import require_supported, supported_release
 from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
-from .ubuntu_vex import lookup_key
+from .ubuntu_vex import lookup_key, source_product
 from .ubuntu_channels import fix_channel, RESTRICTED
 from .package_matching import evaluate, version_match_detail, Rule, Finding, Status, FixAvailability
 
@@ -37,14 +37,23 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
         """), {"id": snapshot_id}).scalar_one()
         vex={}
         if distro.id=="ubuntu":
-            # Use only an exact installed source-version and vendor channel.
+            # Exact installed versions take precedence. Also fetch VEX rows
+            # explicitly referenced by an open OSV source PURL for the same
+            # CVE, so WIP may be shown as publisher workflow (not applicability).
             for v in conn.execute(text("""
                 SELECT p.ordinal,r.rule,r.details,s.checked_at,r.snapshot_id,r.id
                 FROM linux_inventory_packages p
                 JOIN linux_package_rules r ON r.distribution='ubuntu'
                     AND r.release=:release AND r.package_kind='source'
                     AND r.package=p.source_name AND r.source='vex-ubuntu'
-                    AND r.rule->>'observed_affected_version'=p.source_version
+                    AND (r.rule->>'observed_affected_version'=p.source_version
+                      OR EXISTS (SELECT 1 FROM linux_package_rules o
+                        JOIN linux_feed_state os ON os.source=o.source AND os.snapshot_id=o.snapshot_id
+                        WHERE o.distribution=r.distribution AND o.release=r.release
+                          AND o.package=r.package AND o.package_kind='source' AND o.cve=r.cve
+                          AND o.source='osv-ubuntu' AND o.rule->>'fixed_version' IS NULL
+                          AND o.details#>>'{affected,package,purl}'=r.details->>'product'
+                          AND os.checked_at BETWEEN :old AND :future))
                 JOIN linux_feed_state s ON s.source=r.source AND s.snapshot_id=r.snapshot_id
                 WHERE p.snapshot_id=:id AND s.checked_at BETWEEN :old AND :future
             """),dict(release=distro.release,id=snapshot_id,old=now-timedelta(hours=24),
@@ -52,12 +61,12 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 vr=Rule(**v["rule"])
                 key=lookup_key(v["ordinal"],vr)
                 if key:
-                    vex.setdefault(key,[]).append(dict(state=vr.state,source="vex-ubuntu",
+                    vex.setdefault((key,vr.observed_affected_version),[]).append(dict(state=vr.state,source="vex-ubuntu",
                         snapshot_id=v["snapshot_id"],rule_id=v["id"],
                         checked_at=v["checked_at"].isoformat(),details=v["details"]))
         matches = conn.execute(text("""
             SELECT p.ordinal, p.name, p.version, p.architecture, p.source_name,
-                   p.source_version, p.vendor, r.rule, s.checked_at, s.source,
+                   p.source_version, p.vendor, r.rule, r.details AS rule_details, s.checked_at, s.source,
                    r.snapshot_id AS feed_snapshot_id, r.id AS rule_id
             FROM linux_inventory_packages p
             JOIN linux_package_rules r ON ((r.distribution=:distribution AND (r.release=:release OR
@@ -96,7 +105,21 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                     repository_checked=proof.get("repository_checked") is True,
                     verified_scopes=tuple(scopes))
             fresh=now-timedelta(hours=24)<=row["checked_at"]<=now+timedelta(minutes=5)
-            vendor_observations=vex.get(lookup_key(ordinal,rule),[]) if fresh and not rule.fixed_version else []
+            vendor_key=lookup_key(ordinal,rule)
+            vendor_observations=vex.get((vendor_key,package.source_version),[]) if fresh and not rule.fixed_version else []
+            vendor_status_scope="installed_version" if vendor_observations else None
+            if (not vendor_observations and fresh and not rule.fixed_version
+                    and rule.state=="unknown" and row["source"]=="osv-ubuntu" and vendor_key):
+                # A WIP statement about the OSV reference source version is
+                # publisher workflow, not proof that an older host is affected.
+                product=source_product(row["rule_details"].get("affected",{}).get("package",{}).get("purl"))
+                if product:
+                    release,channel,name,reference_version=product
+                    if (release,channel,name)==(rule.release,vendor_key[-1],rule.package):
+                        reference=vex.get((vendor_key,reference_version),[])
+                        if reference and {v["state"] for v in reference}=={"work_in_progress"}:
+                            vendor_observations=reference
+                            vendor_status_scope="vendor_reference_version"
             vendor_states={item["state"] for item in vendor_observations}
             vendor_state=next(iter(vendor_states)) if len(vendor_states)==1 else None
             comparison,comparison_reason="VERSION_UNDETERMINED","vendor_feed_not_recently_checked"
@@ -104,6 +127,8 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 comparison_reason="upstream_candidate_only"
             elif fresh:
                 comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family),vendor_state=vendor_state)
+                if comparison=="FIX_IN_PROGRESS" and vendor_status_scope=="vendor_reference_version":
+                    comparison_reason="vendor_fix_in_progress_reference_version"
                 if comparison=="VENDOR_STATUS_UNCLEAR" and len(vendor_states)>1:
                     comparison_reason="vendor_status_conflict"
             channel=fix_channel(rule)
@@ -119,7 +144,7 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
                 rule_id=row["rule_id"], rule=asdict(rule),
                 fixed_version=rule.fixed_version, fix_channel=channel, fix_channel_configured=configured,
-                vendor_status_evidence=vendor_observations, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
+                vendor_status_evidence=vendor_observations, vendor_status_scope=vendor_status_scope, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
         feed_versions = [dict(source=r["source"],snapshot_id=r["snapshot_id"],checked_at=r["checked_at"].isoformat(),
                               sha256=r["sha256"],recently_checked=now-timedelta(hours=24)<=r["checked_at"]<=now+timedelta(minutes=5))
                          for r in conn.execute(text("""

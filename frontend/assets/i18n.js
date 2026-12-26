@@ -1197,3 +1197,7 @@ Object.assign(strings, {
   finding_reason_ubuntu_pro_installed_stream_unconfirmed:["A higher ordinary version does not prove that the Pro fix is included; installed product stream not confirmed","Eine höhere reguläre Version belegt den Pro-Fix nicht; installierter Produktkanal unbestätigt"],
   pro_fix_needed_cves:["CVEs with a missing Ubuntu Pro fix","CVEs mit fehlendem Ubuntu-Pro-Fix"]
 });
+
+Object.assign(strings, {
+  finding_reason_vendor_fix_in_progress_reference_version:["Vendor is working on a fix for this source package, release and channel. The statement refers to the publisher's reference version; applicability to the installed version is unconfirmed.","Der Hersteller arbeitet an einem Fix für dieses Quellpaket, Release und diesen Kanal. Die Meldung bezieht sich auf die Referenzversion des Herstellers; die Betroffenheit der installierten Version bleibt unbestätigt."]
+});

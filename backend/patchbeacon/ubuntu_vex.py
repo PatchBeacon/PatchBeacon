@@ -25,7 +25,8 @@ def statement_state(statement):
         if "decided to not fix it" in action or "decided not to fix" in action:
             return "will_not_fix"
         if any(phrase in notes+" "+action for phrase in
-               ("work in progress","currently being worked on","awaiting publishing","awaiting publication")):
+               ("work in progress","currently being worked on","being actively worked on",
+                "awaiting publishing","awaiting publication")):
             return "work_in_progress"
         return "no_fix"
     return None

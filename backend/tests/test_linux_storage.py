@@ -214,3 +214,53 @@ class LinuxStorageTests(unittest.TestCase):
                 conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
                 conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
             engine.dispose()
+
+    def test_ubuntu_work_in_progress_exact_and_reference_version(self):
+        from patchbeacon.ubuntu_vex import record_rules
+        from patchbeacon.osv_sources import record_rules as osv_rules
+        cve="CVE-2026-139137"
+        version="7.0.0-56.56"
+        product="pkg:deb/ubuntu/linux@"+version+"?arch=source&distro=resolute"
+        osv={"id":"UBUNTU-"+cve,"affected":[{"package":{"ecosystem":"Ubuntu:26.04:LTS",
+            "name":"linux","purl":product},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}
+        vex={"@id":"https://example.org/"+cve,"author":"Canonical Ltd.","statements":[{
+            "vulnerability":{"name":cve},"status":"affected",
+            "action_statement":"This package (for the given release) is vulnerable to the CVE, needs fixing, and it is being actively worked on.",
+            "products":[{"@id":product}]}]}
+        engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        name="wip-test-"+str(uuid4())
+        sources=("osv-ubuntu","vex-ubuntu")
+        snapshots=[]
+        try:
+            self.assertEqual(refresh_source(engine,Client(osv),sources[0],"https://example.org/osv",
+                lambda d:osv_rules(d,"ubuntu")),1)
+            self.assertEqual(refresh_source(engine,Client(vex),sources[1],"https://example.org/vex",record_rules,
+                scopes={("ubuntu","26.04")}),1)
+            for installed,scope in ((version,"installed_version"),("7.0.0-53.53","vendor_reference_version")):
+                sid=save_inventory(engine,name,Inventory(detect_distribution("ID=ubuntu\nVERSION_ID=26.04"),
+                    "x86_64",installed,[Package("linux-image-unsigned-7.0.0-generic",installed,"amd64","linux",installed)]))
+                snapshots.append(sid)
+                findings=assess_snapshot(engine,sid)["findings"]
+                self.assertEqual(len(findings),1)
+                f=findings[0]
+                self.assertEqual(f["version_match"],"FIX_IN_PROGRESS")
+                self.assertEqual(f["vendor_status_scope"],scope)
+                self.assertEqual(f["status"],"UNKNOWN")
+                self.assertIsNone(f["fixed_version"])
+                self.assertEqual(f["repository_intelligence"]["matching_candidates"],[])
+                if scope=="vendor_reference_version":
+                    self.assertEqual(f["version_match_reason"],"vendor_fix_in_progress_reference_version")
+            # A different publisher channel cannot supply the WIP state.
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE linux_package_rules SET details=jsonb_set(details,'{product}',to_jsonb(CAST(:p AS text))) WHERE source='vex-ubuntu'"),{"p":product.replace("resolute","esm-apps/resolute")})
+            self.assertEqual(assess_snapshot(engine,snapshots[1])["findings"][0]["version_match"],"VENDOR_STATUS_UNCLEAR")
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE linux_feed_state SET checked_at=now()-interval '2 days' WHERE source='vex-ubuntu'"))
+            self.assertEqual(assess_snapshot(engine,snapshots[0])["findings"][0]["version_match"],"VENDOR_STATUS_UNCLEAR")
+        finally:
+            with engine.begin() as conn:
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=ANY(:sources)"),{"sources":list(sources)})
+                conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
+            engine.dispose()

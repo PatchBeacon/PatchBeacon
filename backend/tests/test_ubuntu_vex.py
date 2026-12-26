@@ -46,6 +46,8 @@ class UbuntuVexTests(unittest.TestCase):
             ("affected",{},"no_fix"),
             ("affected",{"action_statement":"The Ubuntu Security Team decided to not fix it."},"will_not_fix"),
             ("affected",{"action_statement":"Fix is currently being worked on."},"work_in_progress"),
+            ("affected",{"action_statement":"This package (for the given release) is vulnerable to the CVE, needs fixing, and it is being actively worked on."},"work_in_progress"),
+            ("affected",{"action_statement":"This package needs fixing. CVE Notes / justification: another release is being actively worked on."},"no_fix"),
             ("under_investigation",{"status_notes":"The problem is understood, but it is currently deferred."},"deferred"),
             ("under_investigation",{"status_notes":"CVE Notes / justification: a previous fix was currently deferred"},"under_investigation"),
             ("fixed",{},None),("not_affected",{},None)]:
