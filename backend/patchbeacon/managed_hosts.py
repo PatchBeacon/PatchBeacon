@@ -331,7 +331,7 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
         report["partial_reasons"]=reasons
         with conn.begin():
             guard_storage(settings,conn)
-            aid=persist_assessment(conn,report,scan_run_id=rid)
+            aid=persist_assessment(conn,report,scan_run_id=rid,settings=settings)
             events=record_events(conn,aid,config.host_key,report)
             finish(conn,rid,config,status,"done")
         return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events,partial_reasons=reasons)

@@ -13,6 +13,8 @@ class StorageLimitReached(RuntimeError):
 
 def filesystem_report(settings):
     paths=list(getattr(settings,"storage_paths",("/",)))
+    if Path("/tmp").is_dir():
+        paths.append("/tmp")
     # Common local package installation path. Explicit paths cover custom
     # volumes; the local collector cannot measure an external DB filesystem.
     if Path("/var/lib/postgresql").is_dir():

@@ -25,7 +25,9 @@ def finding_view_predicate(alias=""):
             f"OR (:finding_view='resolved' AND {resolved}) "
             f"OR (:finding_view='unresolved' AND NOT {resolved} AND NOT {actionable}))")
 
-def persist_assessment(conn, report, *, scan_run_id=None):
+def persist_assessment(conn, report, *, scan_run_id=None, settings=None):
+    from .storage_policy import guard_storage
+    guard_storage(settings,conn)
     snapshot_id=report["snapshot_id"]
     host_key=conn.execute(text("SELECT host_key FROM linux_inventory_snapshots WHERE id=:id"),
                           {"id":snapshot_id}).scalar_one()
@@ -54,6 +56,7 @@ def persist_assessment(conn, report, *, scan_run_id=None):
         VALUES (:id,:ordinal,:pkg_ordinal,:package,:arch,:cve,:status,:source,:details)
     """).bindparams(bindparam("details",type_=JSONB))
     for offset in range(0,len(findings),500):
+        guard_storage(settings,conn)
         conn.execute(query,[dict(id=aid,ordinal=i,pkg_ordinal=f["package_ordinal"],package=f["package"],
             arch=f["architecture"],cve=f["cve"],status=str(f["status"]),source=f["vendor_source"],details=f)
             for i,f in enumerate(findings[offset:offset+500],offset)])

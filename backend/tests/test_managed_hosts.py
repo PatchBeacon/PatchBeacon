@@ -138,6 +138,33 @@ class ManagedTests(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.execute(text("UPDATE managed_hosts SET next_scan_at=now() WHERE host_key=:host"),{"host":self.name})
 
+    def test_storage_history_cleanup_preserves_latest_and_notification_evidence(self):
+        from patchbeacon.storage_policy import prune_storage
+        data={self.name:{"CVE-2099-1111":{"releases":{"bookworm":{"status":"resolved","fixed_version":"1.0-1"}}}}}
+        refresh_source(self.engine,Client(data),self.name,"https://example.org",debian_rules)
+        runs=[scan_hosts(self.engine,self.settings,host_key=self.name,collector=self.collector)[0] for _ in range(3)]
+        self.assertTrue(all(r["assessment_id"] for r in runs))
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE host_scan_runs SET started_at=now()-interval '61 days',finished_at=now()-interval '60 days' WHERE host_key=:h"),{"h":self.name})
+            conn.execute(text("UPDATE host_assessments SET assessed_at=now()-interval '60 days' WHERE host_key=:h"),{"h":self.name})
+            conn.execute(text("UPDATE linux_inventory_snapshots SET collected_at=now()-interval '60 days' WHERE host_key=:h"),{"h":self.name})
+            conn.execute(text("""
+                INSERT INTO notification_events(event_key,assessment_id,host_key,kind,cve,payload)
+                VALUES (:key,:a,:h,'CVE_CANDIDATE','CVE-2099-1111','{}'::jsonb)
+            """),dict(key=self.name,a=runs[0]["assessment_id"],h=self.name))
+        preview=prune_storage(self.engine,history_days=30)
+        self.assertEqual(preview["history_rows"]["host_assessments"],1)
+        self.assertEqual(len(history(self.engine,self.name)["scan_runs"]),3)
+        result=prune_storage(self.engine,history_days=30,apply=True)
+        self.assertEqual(result["history_rows"]["host_assessments"],1)
+        self.assertEqual(result["history_rows"]["host_scan_runs"],1)
+        self.assertEqual(result["history_rows"]["linux_inventory_snapshots"],1)
+        with self.engine.connect() as conn:
+            retained=conn.execute(text("SELECT id FROM host_assessments WHERE host_key=:h ORDER BY id"),{"h":self.name}).scalars().all()
+            self.assertEqual(retained,[runs[0]["assessment_id"],runs[2]["assessment_id"]])
+            self.assertEqual(conn.execute(text("SELECT count(*) FROM notification_events WHERE host_key=:h"),{"h":self.name}).scalar_one(),1)
+            self.assertEqual(conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE assessment_id=:a"),{"a":runs[1]["assessment_id"]}).scalar_one(),0)
+
     def test_parallel_workers_and_host_lock_isolation(self):
         self.other=self.name+"-2"
         register_host(self.engine,replace(self.host,host_key=self.other))

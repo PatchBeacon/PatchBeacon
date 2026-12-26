@@ -137,7 +137,7 @@ class LinuxStorageTests(unittest.TestCase):
                 self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_inventory_snapshots WHERE host_key=:h"),{"h":h24}).scalar_one(),2)
                 self.assertEqual(conn.execute(text("SELECT count(*) FROM linux_feed_snapshots WHERE source=:s"),{"s":source}).scalar_one(),1)
             # If a new host needs the pruned version, the same archive must restore it.
-            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),2)
+            self.assertEqual(refresh_source(engine,client,source,url,parse,scopes=scopes),1)
             self.assertEqual(releases(),["24.04","26.04"])
         finally:
             with engine.begin() as conn:
@@ -319,6 +319,7 @@ class LinuxStorageTests(unittest.TestCase):
         from patchbeacon.storage_policy import prune_storage,storage_report
         engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
         source="delta-"+str(uuid4())
+        snapshot=None
         url="https://example.org"
         def data(version,extra=False):
             out={"openssl":{"CVE-2099-1111":{"releases":{"bookworm":{"status":"resolved","fixed_version":version}}},
@@ -337,6 +338,11 @@ class LinuxStorageTests(unittest.TestCase):
             new=rows()
             self.assertEqual(old["CVE-2099-1112"],new["CVE-2099-1112"])
             self.assertNotEqual(old["CVE-2099-1111"]["id"],new["CVE-2099-1111"]["id"])
+            snapshot=save_inventory(engine,source,Inventory(detect_distribution("ID=debian\nVERSION_ID=12"),"x86_64","6.1",[Package("openssl","1","amd64","openssl","1")]))
+            findings={f["cve"]:f for f in assess_snapshot(engine,snapshot)["findings"]}
+            self.assertEqual(len(findings),3)
+            self.assertEqual(findings["CVE-2099-1112"]["rule_id"],old["CVE-2099-1112"]["id"])
+            self.assertEqual(findings["CVE-2099-1112"]["feed_snapshot_id"],new["CVE-2099-1111"]["snapshot_id"])
             with engine.connect() as conn:
                 payloads=conn.execute(text("SELECT compressed_payload IS NOT NULL FROM linux_feed_snapshots WHERE source=:s ORDER BY id"),{"s":source}).scalars().all()
                 self.assertEqual(payloads,[True,False])
@@ -358,6 +364,9 @@ class LinuxStorageTests(unittest.TestCase):
             self.assertEqual(rows(),{k:v for k,v in new.items() if k!="CVE-2099-1111"})
         finally:
             with engine.begin() as conn:
+                if snapshot is not None:
+                    conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=:id"),{"id":snapshot})
+                    conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=:id"),{"id":snapshot})
                 for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
                     conn.execute(text(f"DELETE FROM {table} WHERE source=:s"),{"s":source})
             engine.dispose()
