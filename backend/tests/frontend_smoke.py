@@ -49,7 +49,11 @@ def seed(password):
                     dict(package="linux-image-7.0.0-56-generic",architecture="amd64",package_ordinal=0,
                         cve="CVE-2026-139137",status="UNKNOWN",vendor_source="ci-fixture",
                         installed_version="7.0.0-56.56",fixed_version=None,repository_fix="UNKNOWN",
-                        version_match="FIX_IN_PROGRESS",version_match_reason="vendor_fix_in_progress")]))
+                        version_match="FIX_IN_PROGRESS",version_match_reason="vendor_fix_in_progress"),
+                    dict(package="amd64-microcode",architecture="amd64",package_ordinal=0,
+                        cve="CVE-2026-40668",status="UNKNOWN",vendor_source="ci-fixture",
+                        installed_version="3.20251202.1ubuntu1",fixed_version=None,repository_fix="UNKNOWN",
+                        version_match="VENDOR_INVESTIGATING",version_match_reason="vendor_status_reference_version")]))
             conn.execute(text("""
                 INSERT INTO notification_events(event_key,assessment_id,host_key,kind,cve,payload)
                 VALUES ('frontend-ci-event',:aid,'native-ci-host','CVE_CANDIDATE','CVE-2025-1234','{}'::jsonb)
@@ -169,7 +173,10 @@ def main():
                     expect(page.get_by_text("Ubuntu Pro – ESM Apps",exact=True)).to_be_visible()
                     page.get_by_label("CVE (optional)",exact=True).fill("CVE-2026-139137")
                     page.get_by_role("button",name="Filter",exact=True).click()
-                    expect(page.get_by_title("FIX_IN_PROGRESS",exact=True)).to_have_text("Fix in progress")
+                    expect(page.get_by_title("FIX_IN_PROGRESS",exact=True)).to_have_text("Work in progress")
+                    page.get_by_label("CVE (optional)",exact=True).fill("CVE-2026-40668")
+                    page.get_by_role("button",name="Filter",exact=True).click()
+                    expect(page.get_by_title("VENDOR_INVESTIGATING",exact=True)).to_have_text("Needs evaluation")
                     page.get_by_label("CVE (optional)",exact=True).fill("CVE-2025-1234")
                     page.get_by_role("button",name="Filter",exact=True).click()
                     expect(page.get_by_text(XSS+" / amd64",exact=True)).to_be_visible()

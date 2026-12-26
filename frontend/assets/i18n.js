@@ -1161,10 +1161,10 @@ Object.assign(strings, {
 });
 
 Object.assign(strings, {
-  VENDOR_INVESTIGATING:["Vendor investigating","Hersteller prüft"],
+  VENDOR_INVESTIGATING:["Needs evaluation","Hersteller prüft (Needs evaluation)"],
   NO_FIX_AVAILABLE:["No fix available","Kein Fix verfügbar"],
   FIX_DEFERRED:["Fix deferred","Fix zurückgestellt"],
-  FIX_IN_PROGRESS:["Fix in progress","Fix in Arbeit"],
+  FIX_IN_PROGRESS:["Work in progress","Fix in Arbeit (Work in progress)"],
   WILL_NOT_FIX:["No fix planned","Kein Fix geplant"],
   VENDOR_STATUS_UNCLEAR:["Vendor status unclear","Herstellerstatus unklar"],
   finding_reason_vendor_investigating:["Vendor VEX reports investigation for the matching release, source version and channel","Hersteller-VEX meldet Prüfung für passendes Release, Quellversion und Kanal"],
