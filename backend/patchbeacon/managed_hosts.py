@@ -26,7 +26,7 @@ from .linux_assessment import assess_snapshot
 from .assessment_history import persist_assessment
 from .notification_events import record_events
 from .release_policy import supported_release
-from .scan_diagnostics import partial_reasons, saved_reasons
+from .scan_diagnostics import partial_reasons, saved_reasons, display_status
 
 LOG=logging.getLogger(__name__)
 # Dedicated session lock, distinct from feed synchronization locks.
@@ -201,6 +201,7 @@ def list_hosts(engine,*,limit=None,offset=0):
         """),dict(limit=limit,offset=offset)).mappings()]
     for row in rows:
         row["partial_reasons"]=saved_reasons(row["last_status"],row.pop("diagnostic_summary"),row.pop("diagnostic_counts"))
+        row["last_display_status"]=display_status(row["last_status"],row["partial_reasons"])
     return rows
 
 def recover_abandoned(conn,host_key):
@@ -342,12 +343,13 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
         reasons=partial_reasons(report)
         status="PARTIAL" if reasons else "COMPLETED"
         report["partial_reasons"]=reasons
+        report["scan_display_status"]=display_status(status,reasons)
         with conn.begin():
             guard_storage(settings,conn)
             aid=persist_assessment(conn,report,scan_run_id=rid,settings=settings)
             events=record_events(conn,aid,config.host_key,report)
             finish(conn,rid,config,status,"done")
-        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events,partial_reasons=reasons)
+        return dict(run_id=rid,host_key=config.host_key,status=status,snapshot_id=snapshot_id,assessment_id=aid,notification_events=events,partial_reasons=reasons,display_status=report["scan_display_status"])
     except Exception as exc:
         # Never expose credentials, command lines or remote output in history.
         code=type(exc).__name__

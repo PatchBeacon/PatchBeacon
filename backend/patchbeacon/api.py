@@ -264,6 +264,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                     count(*) FILTER (WHERE r.status='RUNNING') AS running_hosts,
                     count(*) FILTER (WHERE r.status='FAILED') AS failed_hosts,
                     count(*) FILTER (WHERE r.status='PARTIAL') AS partial_hosts,
+                    count(*) FILTER (WHERE r.status='PARTIAL' AND sr.summary->>'scan_display_status'='OK_WITH_LIMITATIONS') AS limited_hosts,
+                    count(*) FILTER (WHERE r.status='PARTIAL' AND COALESCE(sr.summary->>'scan_display_status','')<>'OK_WITH_LIMITATIONS') AS incomplete_hosts,
                     count(*) FILTER (WHERE h.scan_requested) AS queued_hosts,
                     count(*) FILTER (WHERE a.id IS NULL) AS never_assessed_hosts,
                     COALESCE(sum((a.status_counts->>'VULNERABLE')::bigint),0) AS vulnerable_rule_observations,
@@ -271,8 +273,9 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                     COALESCE(sum((a.summary->>'fix_needed_rule_observations')::bigint),0) AS fix_needed_rule_observations,
                     count(*) FILTER (WHERE a.id IS NOT NULL AND a.summary ? 'fix_needed_rule_observations') AS version_assessed_hosts
                 FROM managed_hosts h
-                LEFT JOIN LATERAL (SELECT status FROM host_scan_runs
+                LEFT JOIN LATERAL (SELECT id,status FROM host_scan_runs
                     WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) r ON true
+                LEFT JOIN host_assessments sr ON sr.scan_run_id=r.id
                 LEFT JOIN LATERAL (SELECT id,status_counts,summary FROM host_assessments
                     WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
             """)).mappings().one()

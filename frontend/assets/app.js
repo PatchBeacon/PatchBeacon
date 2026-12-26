@@ -10,7 +10,7 @@ const canScan=()=>["admin","operator"].includes(state.user?.role);
 const statuses=[["","all"],...["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"].map(x=>[x,x])];
 const link=(label,fn)=>{const b=button("detail",fn,"link");b.textContent=String(label);return b;};
 const hostPath=k=>"/hosts/"+segment(k);
-const statusOf=h=>h.last_status==="RUNNING"?"RUNNING":h.scan_requested?"queued":h.last_status||"not_scanned";
+const statusOf=h=>h.last_status==="RUNNING"?"RUNNING":h.scan_requested?"queued":h.last_display_status||h.last_status||"not_scanned";
 const pageOffset=()=>Number(state.params.offset)||0;
 let loginGeneration=0;
 
@@ -77,6 +77,16 @@ function reasonSummary(reasons){
   if(!reasons?.length)return dash(null);
   return el("div",{},reasons.map(r=>{
     const description=t("partial_"+r.code);
+    if(r.code==="known_limitations"){
+      const open=(r.breakdown||[]).filter(x=>x.version_match!=="FIX_MET");
+      return el("div",{class:"partial-reason"},
+        el("strong",{},description),
+        open.length?el("ul",{},open.map(x=>el("li",{},t(x.version_match)+": "+number(x.unique_cves)+" "+t("cve_count_unit")))):null,
+        el("p",{class:"muted"},t("known_limitations_note")),
+        el("details",{},el("summary",{},t("limitation_details")),
+          el("p",{},t("known_limitation_total")+": "+number(r.count)+" · "+number(r.unique_cves)+" "+t("cve_count_unit")),
+          el("ul",{},(r.breakdown||[]).map(x=>el("li",{},t(x.version_match)+": "+number(x.count)+" "+t("rule_count_unit"))))));
+    }
     const context=[r.distribution,r.release].filter(Boolean).join(" ");
     const details=r.expected?.join(", ")||r.feeds?.map(f=>f.source+" ("+date(f.checked_at)+")").join(", ")||"";
     return el("div",{class:"partial-reason"},el("strong",{},description+(r.count!=null?" ("+number(r.count)+")":"")),
@@ -116,7 +126,7 @@ async function dashboard(){
     el("div",{class:"metric-grid"},metric("total_hosts",o.hosts),metric("enabled_hosts",o.enabled_hosts,"good"),
       metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unknown_rule_observations,"warning"),metric("fix_needed_rule_observations",o.fix_needed_rule_observations,"warning"),metric("version_assessed_hosts",o.version_assessed_hosts)),
     panel("coverage",el("div",{class:"metric-grid"},metric("running_hosts",o.running_hosts),metric("queued_hosts",o.queued_hosts),
-      metric("partial_hosts",o.partial_hosts,"warning"),metric("failed_hosts",o.failed_hosts,"danger"),
+      metric("partial_hosts",o.incomplete_hosts??o.partial_hosts,"warning"),metric("limited_hosts",o.limited_hosts??0,"good"),metric("failed_hosts",o.failed_hosts,"danger"),
       metric("never_assessed_hosts",o.never_assessed_hosts)),el("p",{class:"muted"},t("coverage_note"))),
     el("div",{class:"split"},panel("recent_hosts",hostRows(h,true),el("div",{class:"pager"},button("view_all",()=>go("hosts")))),
       panel("recent_events",eventTable(n,true),el("div",{class:"pager"},button("view_all",()=>go("notifications"))))));
@@ -185,7 +195,7 @@ function tabs(items,current,change){
 }
 function historyTables(data,key){
   const box=el("div",{},panel("history",table(["time","trigger","status","partial_reason","stage","error_code","snapshot"],
-    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.status),reasonSummary(r.partial_reasons),r.stage?t("scan_stage_"+r.stage):dash(null),r.error_code?t(r.error_code):dash(null),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
+    data.scan_runs.map(r=>[date(r.started_at),t(r.trigger),pill(r.display_status||r.status),reasonSummary(r.partial_reasons),r.stage?t("scan_stage_"+r.stage):dash(null),r.error_code?t(r.error_code):dash(null),r.snapshot_id?link("#"+r.snapshot_id,()=>go("host",{host_key:key,tab:"packages",snapshot_id:r.snapshot_id})):dash(r.snapshot_id)]))),
     panel("assessments",table(["time","distribution","release","VULNERABLE","UNKNOWN","assessment"],
       data.assessments.map(a=>[date(a.assessed_at),dash(a.distribution),dash(a.release),
         number(a.status_counts?.VULNERABLE),number(a.status_counts?.UNKNOWN),
@@ -202,7 +212,7 @@ async function hostDetail(params){
   const change=(values)=>go("host",{host_key:key,tab,assessment_id:assessmentId,snapshot_id:snapshotId,...values});
   const result=el("div",{},tabs(["history","findings","packages","repositories"],tab,k=>change({tab:k,offset:0,status:undefined,cve:undefined,version_match:undefined,finding_view:undefined})));
   if(tab==="history"){
-    if(offset===0&&history.scan_runs[0]?.status==="PARTIAL")result.append(panel("partial_reason",reasonSummary(history.scan_runs[0].partial_reasons)));
+    if(offset===0&&history.scan_runs[0]?.status==="PARTIAL")result.append(panel(history.scan_runs[0].display_status==="OK_WITH_LIMITATIONS"?"limitations":"partial_reason",reasonSummary(history.scan_runs[0].partial_reasons)));
     result.append(historyTables(history,key));pager(result,offset,LIMIT,Math.max(history.scan_runs.length,history.assessments.length),o=>change({offset:o}));
   }else if(tab==="findings"){
     if(!assessmentId)result.append(panel(null,el("p",{class:"muted"},t("no_assessment"))));

@@ -1213,3 +1213,17 @@ Object.assign(strings, {
 Object.assign(strings, {
   StorageLimitReached:["Scan stopped: storage reserve or database limit reached","Scan gestoppt: Speicherreserve oder Datenbanklimit erreicht"]
 });
+
+Object.assign(strings, {
+  OK_WITH_LIMITATIONS:["OK – with limitations","OK – mit Einschränkungen"],
+  limited_hosts:["OK with limitations","OK mit Einschränkungen"],
+  limitations:["Scan limitations","Scan-Einschränkungen"],
+  partial_reason:["Scan notes","Hinweise zum Scan"],
+  partial_known_limitations:["Known limitations","Bekannte Einschränkungen"],
+  partial_regular_fixes_pending:["Regular fixes still pending","Reguläre Fixes stehen noch aus"],
+  known_limitations_note:["Scan finished. Vendor states and conditional version checks are available; product stream and package provenance are not verified. Open CVEs remain visible.","Scan abgeschlossen. Herstellerstatus und bedingte Versionsabgleiche liegen vor; Produktstream und Paketherkunft sind nicht verifiziert. Offene CVEs bleiben sichtbar."],
+  limitation_details:["Show rule observations","Regelbefunde anzeigen"],
+  known_limitation_total:["Conditional rule observations","Bedingte Regelbefunde"],
+  cve_count_unit:["CVEs","CVEs"],
+  rule_count_unit:["rules","Regeln"]
+});
