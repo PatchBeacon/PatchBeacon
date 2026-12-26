@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Callable
 from .linux_inventory import Distribution, Package
+from .ubuntu_channels import fix_channel, RESTRICTED, restricted_fix_met
 
 class Status(StrEnum):
     VULNERABLE = "VULNERABLE"
@@ -103,7 +104,8 @@ VENDOR_STATES={
     "will_not_fix":("WILL_NOT_FIX","vendor_will_not_fix"),
     "work_in_progress":("FIX_IN_PROGRESS","vendor_fix_in_progress"),
 }
-VERSION_MATCHES=("FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
+VERSION_MATCHES=("FIX_NEEDED","FIX_MET","FIX_REQUIRES_UBUNTU_PRO","FIX_NEEDED_UBUNTU_PRO",
+                 "VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
                  *(value[0] for value in VENDOR_STATES.values()))
 
 def version_match_detail(distro,package,rule,compare,*,vendor_state=None):
@@ -144,9 +146,15 @@ def version_match_detail(distro,package,rule,compare,*,vendor_state=None):
     # This comparison assumes provenance and stream; the actual finding does not.
     result=evaluate(distro,package,rule,compare,origin_verified=True,
         verified_scopes=(rule.scope_key,) if rule.scope_key else ())
+    channel=fix_channel(rule)
     if result.status==Status.VULNERABLE:
+        if channel in RESTRICTED:
+            return "FIX_REQUIRES_UBUNTU_PRO","ubuntu_pro_fix_channel_required"
         return "FIX_NEEDED",result.reason
     if result.status==Status.PATCHED:
+        installed=package.source_version if rule.package_kind=="source" else package.version
+        if channel in RESTRICTED and not restricted_fix_met(installed,rule.fixed_version,channel,compare):
+            return "VERSION_UNDETERMINED","ubuntu_pro_installed_stream_unconfirmed"
         return "FIX_MET",result.reason
     if result.reason=="package_scope_mismatch":
         if rule.package_kind=="source" and not package.source_version:

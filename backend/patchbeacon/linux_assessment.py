@@ -8,6 +8,7 @@ from .release_policy import require_supported, supported_release
 from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
 from .ubuntu_vex import lookup_key
+from .ubuntu_channels import fix_channel, RESTRICTED
 from .package_matching import evaluate, version_match_detail, Rule, Finding, Status, FixAvailability
 
 def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None):
@@ -105,15 +106,20 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family),vendor_state=vendor_state)
                 if comparison=="VENDOR_STATUS_UNCLEAR" and len(vendor_states)>1:
                     comparison_reason="vendor_status_conflict"
+            channel=fix_channel(rule)
             repository = intelligence.inspect(package, rule)
-            if now - row["checked_at"] > timedelta(hours=24):
+            configured=intelligence.fix_channel_configured(rule)
+            if not fresh:
                 repository = dict(status="UNKNOWN", reason="vendor_feed_not_recently_checked", matching_candidates=[])
+            if comparison=="FIX_REQUIRES_UBUNTU_PRO" and repository["matching_candidates"]:
+                comparison,comparison_reason="FIX_NEEDED_UBUNTU_PRO","ubuntu_pro_matching_candidate_observed"
             findings.append(dict(package_ordinal=ordinal, package=package.name,
                 installed_version=package.version, installed_source_version=package.source_version,
                 architecture=package.architecture, cve=rule.cve, vendor_source=row["source"],
                 feed_snapshot_id=row["feed_snapshot_id"], feed_checked_at=row["checked_at"].isoformat(),
                 rule_id=row["rule_id"], rule=asdict(rule),
-                fixed_version=rule.fixed_version, vendor_status_evidence=vendor_observations, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
+                fixed_version=rule.fixed_version, fix_channel=channel, fix_channel_configured=configured,
+                vendor_status_evidence=vendor_observations, version_match=comparison, version_match_reason=comparison_reason, scope_key=rule.scope_key, rule_distribution=rule.distribution, repository_intelligence=repository, installed_origin_hints=intelligence.installed_origins(package), **asdict(finding)))
         feed_versions = [dict(source=r["source"],snapshot_id=r["snapshot_id"],checked_at=r["checked_at"].isoformat(),
                               sha256=r["sha256"],recently_checked=now-timedelta(hours=24)<=r["checked_at"]<=now+timedelta(minutes=5))
                          for r in conn.execute(text("""
@@ -155,9 +161,12 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             if candidates:
                 update_candidates.append(dict(package_ordinal=row["ordinal"],package=package.name,
                     installed_version=package.version,candidates=candidates))
-    missing=[f for f in findings if f["version_match"]=="FIX_NEEDED"]
+    missing=[f for f in findings if f["version_match"] in ("FIX_NEEDED","FIX_REQUIRES_UBUNTU_PRO","FIX_NEEDED_UBUNTU_PRO")]
+    pro_missing=[f for f in missing if f["fix_channel"] in RESTRICTED]
     return dict(snapshot_id=snapshot_id, assessed_at=now.isoformat(), feed_versions=feed_versions,
                 fix_needed_rule_observations=len(missing),
+                pro_fix_needed_cves=len({f["cve"] for f in pro_missing}),
+                pro_fix_needed_packages=len({(f["package"],f["architecture"]) for f in pro_missing}),
                 fix_needed_cves=len({f["cve"] for f in missing}),
                 fix_needed_packages=len({(f["package"],f["architecture"]) for f in missing}),
                 updatable_packages=len(update_candidates),

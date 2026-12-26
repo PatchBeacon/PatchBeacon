@@ -18,7 +18,7 @@ def finding_view_predicate(alias=""):
         raise ValueError("Invalid finding alias")
     status=alias+"status"
     version="COALESCE("+alias+"details->>'version_match','')"
-    actionable=f"({status}='VULNERABLE' OR {version} IN ('FIX_NEEDED','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS'))"
+    actionable=f"({status}='VULNERABLE' OR {version} IN ('FIX_NEEDED','FIX_REQUIRES_UBUNTU_PRO','FIX_NEEDED_UBUNTU_PRO','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS'))"
     resolved=f"(NOT {actionable} AND ({status} IN ('PATCHED','NOT_AFFECTED') OR {version}='FIX_MET'))"
     return (f"(:finding_view='all' OR (:finding_view='open' AND NOT {resolved}) "
             f"OR (:finding_view='actionable' AND {actionable}) "
@@ -141,7 +141,7 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match
         """),params).mappings().one())
         result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE "+where),params).scalar_one()
         result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
-            " ORDER BY CASE WHEN details->>'version_match' IN ('FIX_NEEDED','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
+            " ORDER BY CASE WHEN details->>'version_match' IN ('FIX_NEEDED','FIX_REQUIRES_UBUNTU_PRO','FIX_NEEDED_UBUNTU_PRO','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
     return dict(result,limit=limit,offset=offset)
 
 def cve_history(engine,host_key,cve,*,limit=50,offset=0):

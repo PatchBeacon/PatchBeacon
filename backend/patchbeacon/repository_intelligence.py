@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import text, bindparam
 from sqlalchemy.dialects.postgresql import JSONB
 from .linux_versions import compare_versions
+from .ubuntu_channels import fix_channel, repo_channel, channel_matches, RESTRICTED, STANDARD, ESM_VERSION
 from .repository_decisions import decorate, decision_rows
 
 OFFICIAL_DOMAINS = {
@@ -130,6 +131,17 @@ class RepositoryIntelligence:
                 continue
         return matches
 
+    def fix_channel_configured(self, rule):
+        channel=fix_channel(rule)
+        if channel not in RESTRICTED or self.report is None or self.old:
+            return None
+        if any(c.get("enabled") is True and c.get("manual_trust","trusted")!="untrusted"
+               and channel_matches(channel,repo_channel(c,self.distro.release))
+               for configs in self.repos.values() for c in configs):
+            return True
+        # Absence from the scan is not evidence that the subscription is absent.
+        return None
+
     def inspect(self, package, rule):
         """A cache hit is not a live availability check or a provenance proof."""
         result = dict(status="UNKNOWN", reason="repository_scan_missing", matching_candidates=[])
@@ -146,9 +158,17 @@ class RepositoryIntelligence:
         expected_release = self.distro.release.split(".")[0] if rule.release_scope == "major" else self.distro.release
         if rule.release_scope not in ("major","exact") or expected_release != rule.release:
             return dict(result, reason="release_mismatch")
+        channel=fix_channel(rule)
         found = []
         comparable = 0
         for row in self.candidates(package):
+            configs=self.repos.get(row["repository_id"],[])
+            observed={repo_channel(c,self.distro.release) for c in configs}
+            if channel in RESTRICTED and (not row["configured_enabled"] or not observed or
+                    not all(channel_matches(channel,c) for c in observed)):
+                continue
+            if channel==STANDARD and any(c is not None for c in observed):
+                continue
             if rule.package_kind == "source":
                 if self.distro.family != "deb" or row["source_name"] != rule.package or package.source_name != rule.package:
                     continue
@@ -160,13 +180,15 @@ class RepositoryIntelligence:
                 continue
             if not version or not installed:
                 continue
+            if channel==STANDARD and ESM_VERSION.fullmatch(version):
+                continue
             try:
                 compare = lambda a,b: compare_versions(self.distro.family,a,b)
                 meets = compare(version, rule.fixed_version) >= 0 and compare(version,installed) > 0
                 comparable += 1
                 if meets:
                     found.append(dict(row, compared_version=version,
-                                      scope_key=rule.scope_key, vendor_rule_scope_verified=rule.scope_verified))
+                                      scope_key=rule.scope_key, fix_channel=channel, vendor_rule_scope_verified=rule.scope_verified))
             except (ValueError,TypeError,RuntimeError):
                 continue
         if found:
@@ -180,6 +202,8 @@ class RepositoryIntelligence:
                       "FIX_VERSION_IN_TRUSTED_CACHE" if accepted else "FIX_VERSION_IN_CACHE")
             return dict(status=status,reason="version_matches_only",
                         matching_candidates=found)
+        if channel in RESTRICTED:
+            return dict(result,reason="ubuntu_pro_matching_candidate_not_observed")
         if comparable and not self.report["issues"]:
             return dict(result,status="NO_MATCH_IN_CACHE",reason="no_observed_candidate_meets_fix")
         return dict(result,reason="candidate_or_source_data_incomplete")

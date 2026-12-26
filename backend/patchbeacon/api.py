@@ -28,7 +28,7 @@ from .repository_decisions import set_decision
 
 Role=Literal["admin","operator","viewer"]
 Status=Literal["VULNERABLE","PATCHED","NOT_AFFECTED","UNKNOWN"]
-VersionMatch=Literal["FIX_NEEDED","FIX_MET","VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
+VersionMatch=Literal["FIX_NEEDED","FIX_REQUIRES_UBUNTU_PRO","FIX_NEEDED_UBUNTU_PRO","FIX_MET","VERSION_UNDETERMINED","VENDOR_STATUS_UNCLEAR",
     "VENDOR_INVESTIGATING","NO_FIX_AVAILABLE","FIX_DEFERRED","WILL_NOT_FIX","FIX_IN_PROGRESS"]
 FindingView=Literal["open","actionable","unresolved","resolved","all"]
 FILE=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -334,7 +334,7 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                   AND (CAST(:status AS text) IS NULL OR f.status=:status)
                   AND (CAST(:version_match AS text) IS NULL OR f.details->>'version_match'=:version_match)
                   AND """+finding_view_predicate("f.")+"""
-                ORDER BY CASE WHEN f.details->>'version_match' IN ('FIX_NEEDED','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR f.status='VULNERABLE' THEN 0 ELSE 1 END,h.host_key,f.ordinal LIMIT :limit OFFSET :offset
+                ORDER BY CASE WHEN f.details->>'version_match' IN ('FIX_NEEDED','FIX_REQUIRES_UBUNTU_PRO','FIX_NEEDED_UBUNTU_PRO','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR f.status='VULNERABLE' THEN 0 ELSE 1 END,h.host_key,f.ordinal LIMIT :limit OFFSET :offset
             """),dict(host=host_key,cve=cve,status=status,version_match=version_match,finding_view=finding_view,limit=limit,offset=offset)).mappings()
             return [dict(r) for r in rows]
 
