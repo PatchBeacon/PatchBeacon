@@ -7,7 +7,7 @@ from .linux_inventory import Distribution, Package
 from .release_policy import require_supported, supported_release
 from .repository_intelligence import RepositoryIntelligence, load_report
 from .linux_versions import compare_versions
-from .ubuntu_vex import lookup_key, source_product
+from .ubuntu_vex import lookup_key, source_product, REFERENCE_STATES
 from .ubuntu_channels import fix_channel, RESTRICTED
 from .package_matching import evaluate, version_match_detail, Rule, Finding, Status, FixAvailability
 
@@ -36,10 +36,13 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             SELECT count(*) FROM linux_inventory_packages WHERE snapshot_id=:id
         """), {"id": snapshot_id}).scalar_one()
         vex={}
+        vex_checked_at=None
         if distro.id=="ubuntu":
+            vex_checked_at=conn.execute(text("SELECT checked_at FROM linux_feed_state WHERE source=\'vex-ubuntu\'")).scalar_one_or_none()
             # Exact installed versions take precedence. Also fetch VEX rows
             # explicitly referenced by an open OSV source PURL for the same
-            # CVE, so WIP may be shown as publisher workflow (not applicability).
+            # CVE, so open vendor states may be shown as publisher workflow
+            # (not proof of applicability to the installed version).
             for v in conn.execute(text("""
                 SELECT p.ordinal,r.rule,r.details,s.checked_at,r.snapshot_id,r.id
                 FROM linux_inventory_packages p
@@ -110,14 +113,14 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
             vendor_status_scope="installed_version" if vendor_observations else None
             if (not vendor_observations and fresh and not rule.fixed_version
                     and rule.state=="unknown" and row["source"]=="osv-ubuntu" and vendor_key):
-                # A WIP statement about the OSV reference source version is
+                # An open statement about the OSV reference source version is
                 # publisher workflow, not proof that an older host is affected.
                 product=source_product(row["rule_details"].get("affected",{}).get("package",{}).get("purl"))
                 if product:
                     release,channel,name,reference_version=product
                     if (release,channel,name)==(rule.release,vendor_key[-1],rule.package):
                         reference=vex.get((vendor_key,reference_version),[])
-                        if reference and {v["state"] for v in reference}=={"work_in_progress"}:
+                        if reference and {v["state"] for v in reference} <= REFERENCE_STATES:
                             vendor_observations=reference
                             vendor_status_scope="vendor_reference_version"
             vendor_states={item["state"] for item in vendor_observations}
@@ -127,8 +130,15 @@ def assess_snapshot(engine, snapshot_id, evidence=None, *, upstream_release=None
                 comparison_reason="upstream_candidate_only"
             elif fresh:
                 comparison,comparison_reason=version_match_detail(distro,package,rule,partial(compare_versions,distro.family),vendor_state=vendor_state)
-                if comparison=="FIX_IN_PROGRESS" and vendor_status_scope=="vendor_reference_version":
-                    comparison_reason="vendor_fix_in_progress_reference_version"
+                if vendor_status_scope=="vendor_reference_version" and vendor_state in REFERENCE_STATES:
+                    comparison_reason="vendor_status_reference_version"
+                if comparison=="VENDOR_STATUS_UNCLEAR" and row["source"]=="osv-ubuntu" and not vendor_observations:
+                    if vex_checked_at is None:
+                        comparison_reason="vendor_vex_feed_missing"
+                    elif not now-timedelta(hours=24)<=vex_checked_at<=now+timedelta(minutes=5):
+                        comparison_reason="vendor_vex_feed_stale"
+                    else:
+                        comparison_reason="vendor_vex_no_matching_statement"
                 if comparison=="VENDOR_STATUS_UNCLEAR" and len(vendor_states)>1:
                     comparison_reason="vendor_status_conflict"
             channel=fix_channel(rule)

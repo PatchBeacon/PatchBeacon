@@ -4,6 +4,7 @@ Only simple, unambiguous ecosystem fix ranges produce definitive rules.
 Other records remain candidate associations, never a proof of vulnerability.
 """
 import io
+import logging
 import re
 import zipfile
 import tarfile
@@ -144,15 +145,20 @@ def check_limit(kind,actual,limit):
     if actual>limit:
         raise ArchiveLimitExceeded(kind,actual,limit)
 
-def archive_records(payload):
+def archive_records(payload, *, tar_expanded_limit=None):
+    expanded_limit=MAX_TAR_EXPANDED if tar_expanded_limit is None else tar_expanded_limit
     if payload.startswith(b"\xfd7zXZ\x00"):
         with tarfile.open(fileobj=io.BytesIO(payload),mode="r|xz") as archive:
             count=total=0
+            next_progress=8*1024**3
             for entry in archive:
                 count+=1
                 total+=entry.size
                 check_limit("tar_entries",count,MAX_TAR_ENTRIES)
-                check_limit("tar_expanded_bytes",total,MAX_TAR_EXPANDED)
+                check_limit("tar_expanded_bytes",total,expanded_limit)
+                if total>=next_progress:
+                    logging.getLogger(__name__).info("Archive streaming: %d GiB processed, %d entries",total//1024**3,count)
+                    next_progress=(total//(8*1024**3)+1)*(8*1024**3)
                 check_limit("tar_member_bytes",entry.size,MAX_TAR_ENTRY)
                 if not entry.isfile() or not entry.name.endswith(".json"):
                     continue

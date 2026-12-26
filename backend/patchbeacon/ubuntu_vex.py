@@ -6,6 +6,10 @@ from .package_matching import Rule
 from .validation import strict_json
 
 URL="https://security-metadata.canonical.com/vex/vex-all.tar.xz"
+# VEX enumerates many more binary products than OSV. Count the expanded
+# stream separately; never extract the archive to the filesystem.
+MAX_VEX_TAR_EXPANDED=128*1024**3
+REFERENCE_STATES=frozenset(("under_investigation","work_in_progress","deferred","no_fix","will_not_fix"))
 RELEASES=dict(zip(
     ("bionic","cosmic","disco","eoan","focal","groovy","hirsute","impish",
      "jammy","kinetic","lunar","mantic","noble","oracular","plucky","questing",
@@ -82,7 +86,7 @@ def record_rules(record,*,scopes=None):
 
 def archive_rules(payload,*,scopes=None):
     from .osv_sources import archive_records
-    for raw in archive_records(payload):
+    for raw in archive_records(payload,tar_expanded_limit=MAX_VEX_TAR_EXPANDED):
         yield from record_rules(strict_json(raw),scopes=scopes)
 
 def lookup_key(ordinal,rule):

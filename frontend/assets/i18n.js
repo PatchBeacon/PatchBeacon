@@ -1201,3 +1201,10 @@ Object.assign(strings, {
 Object.assign(strings, {
   finding_reason_vendor_fix_in_progress_reference_version:["Vendor is working on a fix for this source package, release and channel. The statement refers to the publisher's reference version; applicability to the installed version is unconfirmed.","Der Hersteller arbeitet an einem Fix für dieses Quellpaket, Release und diesen Kanal. Die Meldung bezieht sich auf die Referenzversion des Herstellers; die Betroffenheit der installierten Version bleibt unbestätigt."]
 });
+
+Object.assign(strings, {
+  finding_reason_vendor_status_reference_version:["The displayed vendor status applies to the matching source package, release and channel at the publisher's reference version. Applicability to the installed version is unconfirmed.","Der angezeigte Herstellerstatus gilt für das passende Quellpaket, Release und den Kanal der Hersteller-Referenzversion. Die Betroffenheit der installierten Version bleibt unbestätigt."],
+  finding_reason_vendor_vex_feed_missing:["Ubuntu VEX status feed has not been imported successfully; synchronize vex-ubuntu","Ubuntu-VEX-Statusfeed wurde noch nicht erfolgreich importiert; vex-ubuntu synchronisieren"],
+  finding_reason_vendor_vex_feed_stale:["Ubuntu VEX status feed is stale; synchronize vex-ubuntu","Ubuntu-VEX-Statusfeed ist veraltet; vex-ubuntu synchronisieren"],
+  finding_reason_vendor_vex_no_matching_statement:["No matching current Ubuntu VEX statement for this source package, release, version and channel","Keine passende aktuelle Ubuntu-VEX-Aussage für Quellpaket, Release, Version und Kanal"]
+});

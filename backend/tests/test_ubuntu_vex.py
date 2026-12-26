@@ -53,6 +53,24 @@ class UbuntuVexTests(unittest.TestCase):
             ("fixed",{},None),("not_affected",{},None)]:
             self.assertEqual(statement_state(dict(status=state,**extra)),expected)
 
+    def test_independent_expansion_bound(self):
+        from unittest.mock import patch
+        from patchbeacon.osv_sources import archive_records,ArchiveLimitExceeded
+        stream=io.BytesIO()
+        raw=json.dumps(record()).encode()
+        with tarfile.open(fileobj=stream,mode="w:xz") as archive:
+            info=tarfile.TarInfo("vex/cve/2025/"+CVE+".json")
+            info.size=len(raw)
+            archive.addfile(info,io.BytesIO(raw))
+        payload=stream.getvalue()
+        with patch("patchbeacon.osv_sources.MAX_TAR_EXPANDED",1):
+            with self.assertRaises(ArchiveLimitExceeded):
+                list(archive_records(payload))
+            self.assertEqual(len(list(archive_rules(payload,scopes={("ubuntu","26.04")}))),1)
+        with patch("patchbeacon.ubuntu_vex.MAX_VEX_TAR_EXPANDED",1):
+            with self.assertRaises(ArchiveLimitExceeded):
+                list(archive_rules(payload))
+
     def test_archive_and_conditional_comparison(self):
         stream=io.BytesIO()
         with tarfile.open(fileobj=stream,mode="w:xz") as archive:
