@@ -181,6 +181,10 @@ class ManagedTests(unittest.TestCase):
             self.assertEqual(assessment_details(self.engine,aid)["findings"],[expected])
         self.assertEqual(assessment_details(self.engine,ids[-1],finding_view="open")["findings"],[])
         self.assertEqual([o["findings"][0] for o in cve_history(self.engine,self.name,finding["cve"])["observations"]],[fixed,changed,finding])
+        from patchbeacon.storage_policy import storage_report
+        stats=storage_report(self.engine,self.settings)["finding_storage"]
+        self.assertGreaterEqual(stats["reference_count"],3)
+        self.assertGreaterEqual(stats["unique_payload_count"],2)
 
     def test_storage_history_cleanup_preserves_latest_and_notification_evidence(self):
         from patchbeacon.storage_policy import prune_storage

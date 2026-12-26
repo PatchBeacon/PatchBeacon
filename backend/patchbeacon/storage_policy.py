@@ -58,7 +58,13 @@ def storage_report(engine,settings):
                 coalesce(sum(octet_length(compressed_payload)),0)::bigint AS payload_bytes
             FROM linux_feed_snapshots GROUP BY source ORDER BY source
         """)).mappings()]
-    return dict(database_bytes=size,database_limit_mib=getattr(settings,"storage_max_database_mib",0),
+        findings=dict(conn.execute(text("""
+            SELECT (SELECT count(*) FROM host_assessment_findings) AS reference_count,
+                   (SELECT count(*) FROM host_finding_payloads) AS unique_payload_count,
+                   (SELECT pg_total_relation_size('host_assessment_findings')) AS reference_bytes,
+                   (SELECT pg_total_relation_size('host_finding_payloads')) AS payload_bytes
+        """)).mappings().one())
+    return dict(finding_storage=findings,database_bytes=size,database_limit_mib=getattr(settings,"storage_max_database_mib",0),
                 retain_linux_feed_payloads=getattr(settings,"retain_linux_feed_payloads",False),
                 filesystems=filesystem_report(settings),tables=tables,linux_feed_archives=archives)
 
