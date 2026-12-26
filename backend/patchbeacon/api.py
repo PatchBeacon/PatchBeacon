@@ -270,6 +270,8 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                     count(*) FILTER (WHERE a.id IS NULL) AS never_assessed_hosts,
                     COALESCE(sum((a.status_counts->>'VULNERABLE')::bigint),0) AS vulnerable_rule_observations,
                     COALESCE(sum((a.status_counts->>'UNKNOWN')::bigint),0) AS unknown_rule_observations,
+                    COALESCE(sum(GREATEST(0,COALESCE((a.status_counts->>'UNKNOWN')::bigint,0)-
+                        COALESCE((a.summary->>'known_limitation_rule_observations')::bigint,0))),0) AS unresolved_rule_observations,
                     COALESCE(sum((a.summary->>'fix_needed_rule_observations')::bigint),0) AS fix_needed_rule_observations,
                     count(*) FILTER (WHERE a.id IS NOT NULL AND a.summary ? 'fix_needed_rule_observations') AS version_assessed_hosts
                 FROM managed_hosts h

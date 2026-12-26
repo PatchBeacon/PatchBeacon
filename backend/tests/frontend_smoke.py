@@ -160,6 +160,41 @@ def main():
                     finally:
                         engine.dispose()
                     expect(row.get_by_title("FAILED",exact=True)).to_be_visible(timeout=12000)
+                    # Store a completed scan with only an expected vendor limitation.
+                    engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+                    try:
+                        with engine.begin() as conn:
+                            sid=conn.execute(text("""
+                                INSERT INTO linux_inventory_snapshots(host_key,distribution,release,family,architecture,running_kernel,details)
+                                VALUES ('browser-host','ubuntu','26.04','deb','x86_64','7.0','{}'::jsonb) RETURNING id
+                            """)).scalar_one()
+                            rid=conn.execute(text("""
+                                INSERT INTO host_scan_runs(host_key,trigger,status,stage,snapshot_id,settings)
+                                VALUES ('browser-host','manual','RUNNING','assessment',:s,'{}'::jsonb) RETURNING id
+                            """),{"s":sid}).scalar_one()
+                            from patchbeacon.scan_diagnostics import partial_reasons, display_status
+                            f=dict(package_ordinal=0,package="fixture",architecture="amd64",cve="CVE-2099-8765",
+                                   status="UNKNOWN",vendor_source="fixture",reason="unverified_vendor_product_stream",version_match="FIX_IN_PROGRESS")
+                            report=dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),
+                                distribution="ubuntu",release="26.04",scope_rule_sources=["osv-ubuntu"],
+                                feed_versions=[dict(source="osv-ubuntu",recently_checked=True)],findings=[f],
+                                repository_observation=dict(mode="cache_only",issues=[],repositories=[]))
+                            reasons=partial_reasons(report)
+                            report.update(partial_reasons=reasons,scan_display_status=display_status("PARTIAL",reasons),
+                                          known_limitation_rule_observations=1)
+                            persist_assessment(conn,report,scan_run_id=rid)
+                            conn.execute(text("UPDATE host_scan_runs SET status='PARTIAL',stage='done',finished_at=now() WHERE id=:r"),{"r":rid})
+                    finally:
+                        engine.dispose()
+                    navigate(page,"Hosts")
+                    expect(row.get_by_title("OK_WITH_LIMITATIONS",exact=True)).to_have_class(re.compile(r"\bgood\b"))
+                    expect(row.get_by_text("Known limitations",exact=True)).to_be_visible()
+                    expect(row.get_by_text("Work in progress: 1 CVEs",exact=True)).to_be_visible()
+                    row.get_by_role("button",name="browser-host",exact=True).click()
+                    expect(page.get_by_title("OK_WITH_LIMITATIONS",exact=True)).to_be_visible()
+                    navigate(page,"Overview")
+                    expect(page.locator("tr").filter(has_text="browser-host").get_by_title("OK_WITH_LIMITATIONS",exact=True)).to_be_visible()
+                    navigate(page,"Hosts")
                     page.get_by_role("button",name="Add host",exact=True).click()
                     dialog.get_by_label("SSH authentication",exact=True).select_option("password")
                     expect(dialog.get_by_label("SSH key alias",exact=True)).not_to_be_visible()

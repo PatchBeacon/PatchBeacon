@@ -1222,6 +1222,7 @@ Object.assign(strings, {
   partial_known_limitations:["Known limitations","Bekannte Einschränkungen"],
   partial_regular_fixes_pending:["Regular fixes still pending","Reguläre Fixes stehen noch aus"],
   known_limitations_note:["Scan finished. Vendor states and conditional version checks are available; product stream and package provenance are not verified. Open CVEs remain visible.","Scan abgeschlossen. Herstellerstatus und bedingte Versionsabgleiche liegen vor; Produktstream und Paketherkunft sind nicht verifiziert. Offene CVEs bleiben sichtbar."],
+  coverage_limitations_note:["Known conditional results are counted separately from unresolved findings. See scan notes for details.","Bekannte bedingte Befunde werden von tatsächlich ungeklärten Befunden getrennt. Details stehen in den Scan-Hinweisen."],
   limitation_details:["Show rule observations","Regelbefunde anzeigen"],
   known_limitation_total:["Conditional rule observations","Bedingte Regelbefunde"],
   cve_count_unit:["CVEs","CVEs"],

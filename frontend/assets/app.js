@@ -124,10 +124,10 @@ async function dashboard(){
   const [o,h,n]=await Promise.all([api("/overview"),api("/hosts?limit=8"),api("/notifications?limit=6")]);
   return el("div",{},
     el("div",{class:"metric-grid"},metric("total_hosts",o.hosts),metric("enabled_hosts",o.enabled_hosts,"good"),
-      metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unknown_rule_observations,"warning"),metric("fix_needed_rule_observations",o.fix_needed_rule_observations,"warning"),metric("version_assessed_hosts",o.version_assessed_hosts)),
+      metric("vulnerable_rule_observations",o.vulnerable_rule_observations,"danger"),metric("unknown_rule_observations",o.unresolved_rule_observations??o.unknown_rule_observations,"warning"),metric("fix_needed_rule_observations",o.fix_needed_rule_observations,"warning"),metric("version_assessed_hosts",o.version_assessed_hosts)),
     panel("coverage",el("div",{class:"metric-grid"},metric("running_hosts",o.running_hosts),metric("queued_hosts",o.queued_hosts),
       metric("partial_hosts",o.incomplete_hosts??o.partial_hosts,"warning"),metric("limited_hosts",o.limited_hosts??0,"good"),metric("failed_hosts",o.failed_hosts,"danger"),
-      metric("never_assessed_hosts",o.never_assessed_hosts)),el("p",{class:"muted"},t("coverage_note"))),
+      metric("never_assessed_hosts",o.never_assessed_hosts)),el("p",{class:"muted"},t("coverage_note")),el("p",{class:"muted"},t("coverage_limitations_note"))),
     el("div",{class:"split"},panel("recent_hosts",hostRows(h,true),el("div",{class:"pager"},button("view_all",()=>go("hosts")))),
       panel("recent_events",eventTable(n,true),el("div",{class:"pager"},button("view_all",()=>go("notifications"))))));
 }

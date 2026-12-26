@@ -344,6 +344,7 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
         status="PARTIAL" if reasons else "COMPLETED"
         report["partial_reasons"]=reasons
         report["scan_display_status"]=display_status(status,reasons)
+        report["known_limitation_rule_observations"]=sum(r["count"] for r in reasons if r["code"]=="known_limitations")
         with conn.begin():
             guard_storage(settings,conn)
             aid=persist_assessment(conn,report,scan_run_id=rid,settings=settings)

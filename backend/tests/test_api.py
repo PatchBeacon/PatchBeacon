@@ -65,6 +65,55 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint,json=body,headers=self.a).status_code,201)
         return endpoint
 
+    def test_scan_presentation_api_preserves_coverage_and_counts(self):
+        from datetime import datetime, timezone
+        from patchbeacon.assessment_history import persist_assessment
+        from patchbeacon.scan_diagnostics import partial_reasons, display_status
+        endpoint=self.add_host()
+        sid=None
+        try:
+            before=self.client.get(self.base+"/overview",headers=self.v).json()
+            with self.engine.begin() as conn:
+                sid=conn.execute(text("""
+                    INSERT INTO linux_inventory_snapshots(host_key,distribution,release,family,architecture,running_kernel,details)
+                    VALUES (:h,'ubuntu','26.04','deb','x86_64','7.0','{}'::jsonb) RETURNING id
+                """),{"h":self.host}).scalar_one()
+                rid=conn.execute(text("""
+                    INSERT INTO host_scan_runs(host_key,trigger,status,stage,snapshot_id,settings)
+                    VALUES (:h,'manual','RUNNING','assessment',:s,'{}'::jsonb) RETURNING id
+                """),dict(h=self.host,s=sid)).scalar_one()
+                f=dict(package_ordinal=0,package="openssl",architecture="amd64",cve="CVE-2099-8765",
+                    status="UNKNOWN",vendor_source="fixture",reason="unverified_vendor_product_stream",
+                    version_match="FIX_IN_PROGRESS")
+                report=dict(snapshot_id=sid,assessed_at=datetime.now(timezone.utc).isoformat(),
+                    distribution="ubuntu",release="26.04",scope_rule_sources=["osv-ubuntu"],
+                    feed_versions=[dict(source="osv-ubuntu",recently_checked=True)],findings=[f],
+                    repository_observation=dict(mode="cache_only",issues=[],repositories=[]))
+                reasons=partial_reasons(report)
+                report.update(partial_reasons=reasons,scan_display_status=display_status("PARTIAL",reasons),
+                              known_limitation_rule_observations=1)
+                aid=persist_assessment(conn,report,scan_run_id=rid)
+                conn.execute(text("UPDATE host_scan_runs SET status='PARTIAL',stage='done',finished_at=now() WHERE id=:r"),{"r":rid})
+            host=next(h for h in self.client.get(self.base+"/hosts",headers=self.v).json() if h["host_key"]==self.host)
+            self.assertEqual(host["last_status"],"PARTIAL")
+            self.assertEqual(host["last_display_status"],"OK_WITH_LIMITATIONS")
+            history=self.client.get(endpoint+"/history",headers=self.v).json()["scan_runs"][0]
+            self.assertEqual(history["status"],"PARTIAL")
+            self.assertEqual(history["display_status"],"OK_WITH_LIMITATIONS")
+            self.assertEqual(self.client.get(self.base+"/assessments/"+str(aid),headers=self.v).json()["findings"][0],f)
+            after=self.client.get(self.base+"/overview",headers=self.v).json()
+            self.assertEqual(after["limited_hosts"],before["limited_hosts"]+1)
+            self.assertEqual(after["incomplete_hosts"],before["incomplete_hosts"])
+            self.assertEqual(after["unknown_rule_observations"],before["unknown_rule_observations"]+1)
+            self.assertEqual(after["unresolved_rule_observations"],before["unresolved_rule_observations"])
+        finally:
+            if sid is not None:
+                with self.engine.begin() as conn:
+                    conn.execute(text("DELETE FROM host_assessment_findings WHERE assessment_id IN (SELECT id FROM host_assessments WHERE host_key=:h)"),{"h":self.host})
+                    conn.execute(text("DELETE FROM host_assessments WHERE host_key=:h"),{"h":self.host})
+                    conn.execute(text("DELETE FROM host_scan_runs WHERE host_key=:h"),{"h":self.host})
+                    conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=:s"),{"s":sid})
+
     def test_manual_repository_trust_and_classification(self):
         from patchbeacon.linux_inventory import detect_distribution, Package
         from patchbeacon.ssh_inventory import Inventory
