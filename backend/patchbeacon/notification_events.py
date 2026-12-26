@@ -51,7 +51,8 @@ def milestones(host_key,report):
                   installed_version=f["installed_version"],installed_source_version=f.get("installed_source_version"),
                   fixed_version=fixed,distribution=report["distribution"],release=report["release"],
                   vendor_source=f["vendor_source"],scope_id=scope,assessment_status=str(f["status"]),
-                  feed_snapshot_id=f["feed_snapshot_id"],scope_key=rule.get("scope_key"))
+                  feed_snapshot_id=f["feed_snapshot_id"],scope_key=rule.get("scope_key"),
+                  fix_channel=f.get("fix_channel"),version_match=f.get("version_match"))
         events=[]
         if f["status"]=="VULNERABLE":
             events.append(("VULNERABLE",None,{}))

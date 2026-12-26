@@ -192,7 +192,7 @@ async function hostDetail(params){
     else{
       const data=await api(query("/assessments/"+segment(assessmentId),{limit:LIMIT,offset,cve:params.cve,status:params.status,version_match:params.version_match,finding_view:params.finding_view||"open"}));
       result.append(panel("assessment",kv([["assessment","#"+assessmentId],["time",date(data.assessed_at)],["snapshot",data.snapshot_id]]),
-        el("p",{class:"muted"},t("coverage_note")),data.summary.fix_needed_rule_observations!=null?el("div",{class:"metric-grid"},metric("fix_needed_cves",data.summary.fix_needed_cves,"warning"),metric("fix_needed_packages",data.summary.fix_needed_packages,"warning"),metric("updatable_packages",data.summary.updatable_packages)):el("p",{class:"muted"},t("version_rescan")),el("p",{class:"form-hint"},t("version_match_note")),data.summary.partial_reasons?.length?reasonSummary(data.summary.partial_reasons):null,technical(data.summary)));
+        el("p",{class:"muted"},t("coverage_note")),data.summary.fix_needed_rule_observations!=null?el("div",{class:"metric-grid"},metric("fix_needed_cves",data.summary.fix_needed_cves,"warning"),metric("fix_needed_packages",data.summary.fix_needed_packages,"warning"),data.summary.pro_fix_needed_cves!=null?metric("pro_fix_needed_cves",data.summary.pro_fix_needed_cves,"warning"):null,metric("updatable_packages",data.summary.updatable_packages)):el("p",{class:"muted"},t("version_rescan")),el("p",{class:"form-hint"},t("version_match_note")),data.summary.partial_reasons?.length?reasonSummary(data.summary.partial_reasons):null,technical(data.summary)));
       result.append(el("p",{class:"form-hint"},t("finding_view_note")));
       result.append(findingFilter(params,false,v=>change({...v,offset:0})));
       result.append(panel(null,findingTable(data.findings.map(details=>({host_key:key,assessment_id:assessmentId,details})),false)));
@@ -214,7 +214,7 @@ function findingFilter(params,host,apply){
     field("cve","cve_filter",params.cve||"",{pattern:"CVE-[0-9]{4}-[0-9]{4,}",maxlength:40}),
     field("finding_view","finding_view",params.finding_view||"open",{options:[["open","finding_view_open"],["actionable","finding_view_actionable"],["unresolved","finding_view_unresolved"],["resolved","finding_view_resolved"],["all","all"]]}),
     field("status","status",params.status||"",{options:statuses}),
-    field("version_match","version_match",params.version_match||"",{options:[["","all"],["FIX_NEEDED","FIX_NEEDED"],["NO_FIX_AVAILABLE","NO_FIX_AVAILABLE"],["VENDOR_INVESTIGATING","VENDOR_INVESTIGATING"],["FIX_DEFERRED","FIX_DEFERRED"],["FIX_IN_PROGRESS","FIX_IN_PROGRESS"],["WILL_NOT_FIX","WILL_NOT_FIX"],["VENDOR_STATUS_UNCLEAR","VENDOR_STATUS_UNCLEAR"],["FIX_MET","FIX_MET"],["VERSION_UNDETERMINED","VERSION_UNDETERMINED"]]}),
+    field("version_match","version_match",params.version_match||"",{options:[["","all"],["FIX_NEEDED","FIX_NEEDED"],["FIX_REQUIRES_UBUNTU_PRO","FIX_REQUIRES_UBUNTU_PRO"],["FIX_NEEDED_UBUNTU_PRO","FIX_NEEDED_UBUNTU_PRO"],["NO_FIX_AVAILABLE","NO_FIX_AVAILABLE"],["VENDOR_INVESTIGATING","VENDOR_INVESTIGATING"],["FIX_DEFERRED","FIX_DEFERRED"],["FIX_IN_PROGRESS","FIX_IN_PROGRESS"],["WILL_NOT_FIX","WILL_NOT_FIX"],["VENDOR_STATUS_UNCLEAR","VENDOR_STATUS_UNCLEAR"],["FIX_MET","FIX_MET"],["VERSION_UNDETERMINED","VERSION_UNDETERMINED"]]}),
     el("button",{type:"submit"},t("filter")),button("clear",()=>apply({host_key:host?"":params.host_key,cve:"",status:"",version_match:"",finding_view:"open"})));
   f.addEventListener("submit",e=>{e.preventDefault();apply({host_key:host?val(f,"host_key"):params.host_key,cve:val(f,"cve"),status:val(f,"status"),version_match:val(f,"version_match"),finding_view:val(f,"finding_view")});});return f;
 }
@@ -223,13 +223,16 @@ function versionReason(f){
   if(f.version_match==="VERSION_UNDETERMINED"&&!f.fixed_version)return t("finding_reason_no_fixed_version");
   return t("version_rescan_reason");
 }
+function fixChannelCell(f){
+  return el("div",{},dash(f.fixed_version),f.fix_channel?el("div",{},pill(f.fix_channel)):null);
+}
 function versionCell(f){
   return el("div",{},pill(f.version_match),f.version_match&&!["FIX_MET","FIX_NEEDED"].includes(f.version_match)?el("div",{class:"muted"},versionReason(f)):null);
 }
 function findingTable(rows,host=true){
   return table([...(host?["host_key"]:[]),"cve","package","installed_version","fixed_version","version_match","status","repository_fix","repo_evidence","detail"],
     rows.map(r=>{const f=r.details;return [...(host?[link(r.host_key,()=>go("host",{host_key:r.host_key,tab:"findings",assessment_id:r.assessment_id}))]:[]),
-      link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.rule?.package_kind==="source"?f.installed_source_version:f.installed_version),dash(f.fixed_version),
+      link(f.cve,()=>findingDetail(r)),f.package+" / "+dash(f.architecture),dash(f.rule?.package_kind==="source"?f.installed_source_version:f.installed_version),fixChannelCell(f),
       versionCell(f),pill(f.status),pill(f.repository_fix),pill(f.repository_intelligence?.status),button("detail",()=>findingDetail(r))];}));
 }
 function externalLink(url,label){
@@ -259,7 +262,7 @@ async function findingDetail(row){
     api(query(hostPath(row.host_key)+"/cves/"+segment(f.cve),{limit:30})),api(query("/cves/"+segment(f.cve)+"/links",{assessment_id:row.assessment_id}))]);
   if(session!==state.token)return;
   showModal(f.cve,el("div",{},kv([["host_key",row.host_key],["package",f.package],["installed_version",dash(f.installed_version)],["source_version",dash(f.installed_source_version)],["version_match",versionCell(f)],
-    ["fixed_version",dash(f.fixed_version)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),
+    ["fixed_version",dash(f.fixed_version)],["fix_channel",f.fix_channel?pill(f.fix_channel):dash(null)],["fix_channel_observation",f.fix_channel&&f.fix_channel!=="UBUNTU_STANDARD"?t(f.fix_channel_configured===true?"fix_channel_seen":"fix_channel_not_seen"):dash(null)],["status",pill(f.status)],["repository_fix",pill(f.repository_fix)],["repo_evidence",pill(f.repository_intelligence?.status)]]),
     el("p",{class:"muted"},t("coverage_note")),sourceLinks(links,f.cve,f.rule_distribution),technical(f,"rule"),
     panel("advisories",table(["vendor","repo_id","version","time"],advisories.map(a=>[a.provider,a.tracking_id,a.version,date(a.release_date)]))),
     panel("timeline",table(["time","status","detail"],timeline.observations.map(o=>[date(o.assessed_at),

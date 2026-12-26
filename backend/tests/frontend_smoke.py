@@ -40,7 +40,12 @@ def seed(password):
                     version_match="VERSION_UNDETERMINED",version_match_reason="installed_source_version_missing"),
                     dict(package="fixed-ci-package",architecture="amd64",package_ordinal=0,
                         cve="CVE-2025-1234",status="UNKNOWN",vendor_source="ci-fixture",
-                        installed_version="1.1",fixed_version="1.1",repository_fix="UNKNOWN",version_match="FIX_MET")]))
+                        installed_version="1.1",fixed_version="1.1",repository_fix="UNKNOWN",version_match="FIX_MET"),
+                    dict(package="python3-pip-whl",architecture="all",package_ordinal=0,
+                        cve="CVE-2025-66471",status="UNKNOWN",vendor_source="ci-fixture",
+                        installed_version="25.1.1+dfsg-1ubuntu2",fixed_version="25.1.1+dfsg-1ubuntu2+esm3",
+                        repository_fix="UNKNOWN",fix_channel="UBUNTU_ESM_APPS",version_match="FIX_REQUIRES_UBUNTU_PRO",
+                        version_match_reason="ubuntu_pro_fix_channel_required")]))
             conn.execute(text("""
                 INSERT INTO notification_events(event_key,assessment_id,host_key,kind,cve,payload)
                 VALUES ('frontend-ci-event',:aid,'native-ci-host','CVE_CANDIDATE','CVE-2025-1234','{}'::jsonb)
@@ -158,6 +163,8 @@ def main():
                     page.get_by_role("button",name="Filter",exact=True).click()
                     expect(page.get_by_text(XSS+" / amd64",exact=True)).to_be_visible()
                     expect(page.get_by_text("Installed source package version unavailable",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Fix requires Ubuntu Pro",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Ubuntu Pro – ESM Apps",exact=True)).to_be_visible()
                     expect(page.get_by_text("fixed-ci-package / amd64",exact=True)).not_to_be_visible()
                     page.get_by_label("Finding visibility",exact=True).select_option("resolved")
                     page.get_by_role("button",name="Filter",exact=True).click()

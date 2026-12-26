@@ -1178,3 +1178,22 @@ Object.assign(strings, {
 Object.assign(strings, {
   finding_reason_vendor_status_conflict:["Conflicting matching vendor statements; applicability remains unresolved","Widersprüchliche passende Herstellerangaben; Betroffenheit bleibt ungeklärt"]
 });
+
+Object.assign(strings, {
+  FIX_REQUIRES_UBUNTU_PRO:["Fix requires Ubuntu Pro","Fix erfordert Ubuntu Pro"],
+  FIX_NEEDED_UBUNTU_PRO:["Fix missing (Ubuntu Pro)","Fix fehlt – Ubuntu Pro"],
+  UBUNTU_STANDARD:["Ubuntu standard archive","Ubuntu-Standardarchiv"],
+  UBUNTU_ESM_APPS:["Ubuntu Pro – ESM Apps","Ubuntu Pro – ESM Apps"],
+  UBUNTU_ESM_INFRA:["Ubuntu Pro – ESM Infra","Ubuntu Pro – ESM Infra"],
+  UBUNTU_PRO:["Ubuntu Pro","Ubuntu Pro"],
+  UBUNTU_PRO_FIPS:["Ubuntu Pro – FIPS","Ubuntu Pro – FIPS"],
+  UBUNTU_PRO_REALTIME:["Ubuntu Pro – Real-time kernel","Ubuntu Pro – Echtzeitkernel"],
+  fix_channel:["Required update channel","Benötigter Updatekanal"],
+  fix_channel_observation:["Channel configuration observed","Beobachtete Kanalkonfiguration"],
+  fix_channel_seen:["Matching enabled repository observed; subscription access not verified","Passende aktivierte Paketquelle beobachtet; Abonnementzugang nicht verifiziert"],
+  fix_channel_not_seen:["No matching enabled trusted channel observed; subscription status unknown","Kein passender aktivierter vertrauenswürdiger Kanal beobachtet; Abonnementstatus unbekannt"],
+  finding_reason_ubuntu_pro_fix_channel_required:["This vendor fix is published through Ubuntu Pro; no matching enabled-channel fix candidate was observed","Diese Hersteller-Fixversion wird über Ubuntu Pro bereitgestellt; kein passender Fix-Kandidat aus einem aktivierten Kanal beobachtet"],
+  finding_reason_ubuntu_pro_matching_candidate_observed:["A matching fix version was observed in the required Ubuntu Pro channel; entitlement and installation feasibility remain unverified","Passende Fixversion im benötigten Ubuntu-Pro-Kanal beobachtet; Zugangsberechtigung und Installierbarkeit bleiben ungeprüft"],
+  finding_reason_ubuntu_pro_installed_stream_unconfirmed:["A higher ordinary version does not prove that the Pro fix is included; installed product stream not confirmed","Eine höhere reguläre Version belegt den Pro-Fix nicht; installierter Produktkanal unbestätigt"],
+  pro_fix_needed_cves:["CVEs with a missing Ubuntu Pro fix","CVEs mit fehlendem Ubuntu-Pro-Fix"]
+});

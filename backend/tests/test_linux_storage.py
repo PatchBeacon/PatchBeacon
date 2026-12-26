@@ -179,3 +179,38 @@ class LinuxStorageTests(unittest.TestCase):
                 conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
                 conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
             engine.dispose()
+
+    def test_ubuntu_pro_assessment_channel_and_counts(self):
+        from test_ubuntu_channels import fixture,RECORD,FIXED
+        from patchbeacon.osv_sources import record_rules
+        from patchbeacon.repository_inventory import apt_sources
+        engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+        name="pro-test-"+str(uuid4())
+        distro,package,_=fixture()
+        snapshots=[]
+        try:
+            self.assertEqual(refresh_source(engine,Client(RECORD),name,"https://example.org/osv",
+                lambda d:record_rules(d,"ubuntu")),1)
+            for url,suite,expected in (
+                ("https://archive.ubuntu.com/ubuntu","resolute-updates","FIX_REQUIRES_UBUNTU_PRO"),
+                ("https://esm.ubuntu.com/apps/ubuntu","resolute-apps-security","FIX_NEEDED_UBUNTU_PRO")):
+                repo=next(apt_sources(f"deb {url} {suite} main"))
+                report=RepositoryReport(repositories=[repo],candidates=[
+                    candidate(package.name,"all",FIXED,repo["id"],True,"python-pip",FIXED)])
+                sid=save_inventory(engine,name,Inventory(distro,"x86_64","6.17",[package],report))
+                snapshots.append(sid)
+                result=assess_snapshot(engine,sid)
+                self.assertEqual(len(result["findings"]),1)
+                f=result["findings"][0]
+                self.assertEqual(f["version_match"],expected)
+                self.assertEqual(f["fix_channel"],"UBUNTU_ESM_APPS")
+                self.assertEqual(f["status"],"UNKNOWN")
+                self.assertEqual(result["fix_needed_cves"],1)
+                self.assertEqual(result["pro_fix_needed_cves"],1)
+        finally:
+            with engine.begin() as conn:
+                for table in ("linux_package_rules","linux_feed_state","linux_feed_snapshots"):
+                    conn.execute(text(f"DELETE FROM {table} WHERE source=:name"),{"name":name})
+                conn.execute(text("DELETE FROM linux_inventory_packages WHERE snapshot_id=ANY(:ids)"),{"ids":snapshots})
+                conn.execute(text("DELETE FROM linux_inventory_snapshots WHERE id=ANY(:ids)"),{"ids":snapshots})
+            engine.dispose()

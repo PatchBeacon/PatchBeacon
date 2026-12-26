@@ -88,7 +88,7 @@ export function segment(value){return encodeURIComponent(String(value));}
 export function pill(value) {
   if (value===undefined||value===null||value==="") return el("span",{class:"muted"},"—");
   const kind=["NO_FIX_AVAILABLE","WILL_NOT_FIX","manual_trust_untrusted","VULNERABLE","FAILED","REJECTED","DIFFERENCE_OR_UNREADABLE"].includes(value)?"bad":
-    ["VENDOR_INVESTIGATING","FIX_DEFERRED","FIX_IN_PROGRESS","VENDOR_STATUS_UNCLEAR","FIX_VERSION_IN_TRUSTED_CACHE","FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE","FIX_NEEDED","VERSION_UNDETERMINED","PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
+    ["FIX_REQUIRES_UBUNTU_PRO","FIX_NEEDED_UBUNTU_PRO","UBUNTU_ESM_APPS","UBUNTU_ESM_INFRA","UBUNTU_PRO","UBUNTU_PRO_FIPS","UBUNTU_PRO_REALTIME","VENDOR_INVESTIGATING","FIX_DEFERRED","FIX_IN_PROGRESS","VENDOR_STATUS_UNCLEAR","FIX_VERSION_IN_TRUSTED_CACHE","FIX_VERSION_IN_MANUALLY_TRUSTED_CACHE","FIX_NEEDED","VERSION_UNDETERMINED","PARTIAL","UNKNOWN","PENDING","NOT_CHECKED","NOT_VERIFIED","NOT_OBSERVED","ABANDONED","CHECK_ERROR"].includes(value)?"warn":
     ["manual_trust_trusted","FIX_MET","PATCHED","NOT_AFFECTED","COMPLETED","DELIVERED","VERIFIED","FETCHED","AVAILABLE","VERIFIED_PACKAGE_AVAILABLE","NO_DIFFERENCES_REPORTED","enabled"].includes(value)?"good":
     ["RUNNING","queued"].includes(value)?"info":"";
   return el("span",{class:"pill "+kind,title:String(value)},t(value));
