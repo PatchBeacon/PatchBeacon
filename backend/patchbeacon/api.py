@@ -328,7 +328,7 @@ def create_app(engine=None,*,ssh_root=Path("/etc/patchbeacon/ssh"),
                 FROM managed_hosts h
                 JOIN LATERAL (SELECT id,assessed_at FROM host_assessments
                     WHERE host_key=h.host_key ORDER BY id DESC LIMIT 1) a ON true
-                JOIN host_assessment_findings f ON f.assessment_id=a.id
+                JOIN host_assessment_finding_details f ON f.assessment_id=a.id
                 WHERE (CAST(:host AS text) IS NULL OR h.host_key=:host)
                   AND (CAST(:cve AS text) IS NULL OR f.cve=:cve)
                   AND (CAST(:status AS text) IS NULL OR f.status=:status)

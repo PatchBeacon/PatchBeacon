@@ -88,7 +88,7 @@ def prune_storage(engine,*,apply=False,history_days=None):
         counts={}
         if history_days is not None:
             conn.execute(text("""
-                LOCK TABLE host_scan_runs,host_assessments,host_assessment_findings,
+                LOCK TABLE host_scan_runs,host_assessments,host_finding_payloads,host_assessment_findings,
                     notification_events,linux_inventory_snapshots,linux_inventory_packages
                 IN SHARE ROW EXCLUSIVE MODE NOWAIT
             """))
@@ -130,4 +130,9 @@ def prune_storage(engine,*,apply=False,history_days=None):
                 counts[table]=conn.execute(text(f"SELECT count(*) FROM {table} WHERE {predicate}")).scalar_one()
                 if apply:
                     conn.execute(text(f"DELETE FROM {table} WHERE {predicate}"))
+            orphan="""NOT EXISTS (SELECT 1 FROM host_assessment_findings f WHERE f.payload_digest=p.digest
+                AND NOT EXISTS(SELECT 1 FROM pb_prune_assessments a WHERE a.id=f.assessment_id))"""
+            counts["host_finding_payloads"]=conn.execute(text("SELECT count(*) FROM host_finding_payloads p WHERE "+orphan)).scalar_one()
+            if apply:
+                conn.execute(text("DELETE FROM host_finding_payloads p WHERE "+orphan))
         return dict(applied=apply,obsolete_feed_payloads=archives,history_days=history_days,history_rows=counts)

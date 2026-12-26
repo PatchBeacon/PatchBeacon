@@ -80,7 +80,7 @@ def links_for_cve(engine,cve,*,assessment_id=None):
                 SELECT DISTINCT details->'rule'->>'distribution' AS distribution,
                     details->'rule'->>'release' AS release,
                     details->'rule'->>'source' AS rule_url
-                FROM host_assessment_findings WHERE assessment_id=:id AND cve=:cve
+                FROM host_assessment_finding_details WHERE assessment_id=:id AND cve=:cve
                 LIMIT 200
             """),dict(id=assessment_id,cve=cve)).mappings().all()
     distros=list(distros)

@@ -155,6 +155,33 @@ class ManagedTests(unittest.TestCase):
         self.due()
         self.assertEqual(scan_hosts(self.engine,self.settings,collector=self.collector)[0]["status"],"PARTIAL")
 
+    def test_finding_contents_reused_and_exact_history_preserved(self):
+        from patchbeacon.assessment_history import persist_assessment
+        from patchbeacon.linux_storage import save_inventory
+        import copy
+        sid=save_inventory(self.engine,self.name,self.inventory)
+        finding=dict(package_ordinal=0,package=self.name,architecture="amd64",
+            cve="CVE-2099-1234",status="UNKNOWN",vendor_source="fixture",
+            feed_snapshot_id=10,feed_checked_at="2026-01-01T00:00:00+00:00",
+            rule_id=1,installed_version="1.0",fixed_version="2.0",
+            version_match="FIX_NEEDED",vendor_status_evidence=[{"checked_at":"2026-01-01T00:00:00+00:00"}])
+        changed=copy.deepcopy(finding)
+        changed.update(feed_snapshot_id=11,feed_checked_at="2026-01-02T00:00:00+00:00",rule_id=2)
+        changed["vendor_status_evidence"][0]["checked_at"]="2026-01-02T00:00:00+00:00"
+        fixed=dict(changed,installed_version="2.0",version_match="FIX_MET")
+        ids=[]
+        with self.engine.begin() as conn:
+            for f in (finding,changed,fixed):
+                ids.append(persist_assessment(conn,dict(snapshot_id=sid,
+                    assessed_at=datetime.now(timezone.utc).isoformat(),findings=[f])))
+            keys=conn.execute(text("SELECT payload_digest FROM host_assessment_findings WHERE assessment_id=ANY(:ids) ORDER BY assessment_id"),{"ids":ids}).scalars().all()
+            self.assertEqual(keys[0],keys[1])
+            self.assertNotEqual(keys[1],keys[2])
+        for aid,expected in zip(ids,(finding,changed,fixed)):
+            self.assertEqual(assessment_details(self.engine,aid)["findings"],[expected])
+        self.assertEqual(assessment_details(self.engine,ids[-1],finding_view="open")["findings"],[])
+        self.assertEqual([o["findings"][0] for o in cve_history(self.engine,self.name,finding["cve"])["observations"]],[fixed,changed,finding])
+
     def test_storage_history_cleanup_preserves_latest_and_notification_evidence(self):
         from patchbeacon.storage_policy import prune_storage
         data={self.name:{"CVE-2099-1111":{"releases":{"bookworm":{"status":"resolved","fixed_version":"1.0-1"}}}}}

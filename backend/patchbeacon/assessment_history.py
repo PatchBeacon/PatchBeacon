@@ -51,15 +51,8 @@ def persist_assessment(conn, report, *, scan_run_id=None, settings=None):
     """).bindparams(bindparam("summary",type_=JSONB),bindparam("counts",type_=JSONB)),
         dict(host=host_key,snapshot=snapshot_id,run=scan_run_id,at=datetime.fromisoformat(report["assessed_at"]),
              summary=summary,counts=counts,count=len(findings))).scalar_one()
-    query=text("""
-        INSERT INTO host_assessment_findings(assessment_id,ordinal,package_ordinal,package,architecture,cve,status,vendor_source,details)
-        VALUES (:id,:ordinal,:pkg_ordinal,:package,:arch,:cve,:status,:source,:details)
-    """).bindparams(bindparam("details",type_=JSONB))
-    for offset in range(0,len(findings),500):
-        guard_storage(settings,conn)
-        conn.execute(query,[dict(id=aid,ordinal=i,pkg_ordinal=f["package_ordinal"],package=f["package"],
-            arch=f["architecture"],cve=f["cve"],status=str(f["status"]),source=f["vendor_source"],details=f)
-            for i,f in enumerate(findings[offset:offset+500],offset)])
+    from .finding_storage import store_findings
+    store_findings(conn,aid,findings,settings)
     return aid
 
 def assess_and_store(engine,snapshot_id,evidence=None,*,upstream_release=None,notify=False):
@@ -142,8 +135,8 @@ def assessment_details(engine,assessment_id,*,cve=None,status=None,version_match
             SELECT id,host_key,snapshot_id,scan_run_id,assessed_at,summary,status_counts,finding_count
             FROM host_assessments WHERE id=:id
         """),params).mappings().one())
-        result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_findings WHERE "+where),params).scalar_one()
-        result["findings"]=conn.execute(text("SELECT details FROM host_assessment_findings WHERE "+where+
+        result["matching_count"]=conn.execute(text("SELECT count(*) FROM host_assessment_finding_details WHERE "+where),params).scalar_one()
+        result["findings"]=conn.execute(text("SELECT details FROM host_assessment_finding_details WHERE "+where+
             " ORDER BY CASE WHEN details->>'version_match' IN ('FIX_NEEDED','FIX_REQUIRES_UBUNTU_PRO','FIX_NEEDED_UBUNTU_PRO','NO_FIX_AVAILABLE','FIX_DEFERRED','WILL_NOT_FIX','FIX_IN_PROGRESS') OR status='VULNERABLE' THEN 0 ELSE 1 END,ordinal LIMIT :limit OFFSET :offset"),params).scalars().all()
     return dict(result,limit=limit,offset=offset)
 
@@ -162,7 +155,7 @@ def cve_history(engine,host_key,cve,*,limit=50,offset=0):
             FROM selected s
             LEFT JOIN LATERAL (
                 SELECT jsonb_agg(details ORDER BY ordinal) AS findings
-                FROM host_assessment_findings WHERE assessment_id=s.id AND cve=:cve
+                FROM host_assessment_finding_details WHERE assessment_id=s.id AND cve=:cve
             ) f ON true
             ORDER BY s.id DESC
         """),dict(host=host_key,cve=cve,limit=limit,offset=offset)).mappings()]
