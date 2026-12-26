@@ -121,7 +121,7 @@ def synchronize_fedora(settings, release, arch, archived=False, repo=None):
     try:
         with PublicClient(settings.timeout_seconds, settings.requests_per_second) as client:
             return refresh_source(engine, UpdateinfoClient(client, base), name, base,
-                                  partial(updateinfo_rules, release=release, repo=base), archive=True,managed=True)
+                                  partial(updateinfo_rules, release=release, repo=base), archive=True,managed=True,settings=settings)
     finally:
         engine.dispose()
 

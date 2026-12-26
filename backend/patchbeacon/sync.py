@@ -11,6 +11,7 @@ from .integrity import ProviderIntegrity
 from .persistence import store_document
 from .transport import PublicClient, RateLimited
 from .validation import DocumentValidator
+from .storage_policy import guard_storage,StorageLimitReached
 
 LOG = logging.getLogger(__name__)
 LOCK_ID = 0x5041544348424541
@@ -61,7 +62,7 @@ def import_document(engine, client, validator, integrity, provider_url, name, re
                    checked=now if response.status_code != 304 else state["checked_at"]))
     return inserted
 
-def sync_provider(engine, client, validator, provider_url, counts):
+def sync_provider(engine, client, validator, provider_url, counts,settings=None):
     metadata = fetch_provider(client, provider_url)
     name = metadata["publisher"]["name"]
     sources = list(distributions(metadata))
@@ -77,15 +78,19 @@ def sync_provider(engine, client, validator, provider_url, counts):
                         continue
                     seen.add(ref.url)
                     try:
+                        with engine.connect() as conn:
+                            guard_storage(settings,conn)
                         if import_document(engine, client, validator, integrity, provider_url, name, ref):
                             counts.imported += 1
                         else:
                             counts.unchanged += 1
-                    except RateLimited:
+                    except (RateLimited,StorageLimitReached):
                         raise
                     except Exception as exc:
                         counts.errors += 1
                         LOG.warning("Advisory import failed: %s (%s)", ref.url, type(exc).__name__)
+            except StorageLimitReached:
+                raise
             except Exception as exc:
                 counts.errors += 1
                 LOG.warning("Distribution failed: %s (%s)", url, type(exc).__name__)
@@ -95,6 +100,7 @@ def synchronize(settings):
     counts = Counts()
     try:
         with engine.connect() as lock:
+            guard_storage(settings,lock)
             acquired = lock.execute(text("SELECT pg_try_advisory_lock(:id)"), {"id": LOCK_ID}).scalar_one()
             lock.commit()
             if not acquired:
@@ -115,7 +121,9 @@ def synchronize(settings):
                         urls = [settings.provider_metadata_url]
                     for url in urls:
                         try:
-                            sync_provider(engine, client, validator, url, counts)
+                            sync_provider(engine, client, validator, url, counts,settings)
+                        except StorageLimitReached:
+                            raise
                         except Exception as exc:
                             counts.errors += 1
                             LOG.warning("Provider failed: %s (%s)", url, type(exc).__name__)

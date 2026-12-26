@@ -1208,3 +1208,7 @@ Object.assign(strings, {
   finding_reason_vendor_vex_feed_stale:["Ubuntu VEX status feed is stale; synchronize vex-ubuntu","Ubuntu-VEX-Statusfeed ist veraltet; vex-ubuntu synchronisieren"],
   finding_reason_vendor_vex_no_matching_statement:["No matching current Ubuntu VEX statement for this source package, release, version and channel","Keine passende aktuelle Ubuntu-VEX-Aussage für Quellpaket, Release, Version und Kanal"]
 });
+
+Object.assign(strings, {
+  StorageLimitReached:["Scan stopped: storage reserve or database limit reached","Scan gestoppt: Speicherreserve oder Datenbanklimit erreicht"]
+});

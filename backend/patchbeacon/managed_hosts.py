@@ -305,6 +305,7 @@ def execute_scan(engine,conn,host,trigger,settings,*,collector=collect_managed):
     return execute_claimed(engine,conn,rid,config,settings,collector=collector)
 
 def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed):
+    from .storage_policy import guard_storage
     stage="inventory"
     snapshot_id=None
     def progress(value):
@@ -315,8 +316,12 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
                             dict(stage=value,id=rid)).rowcount!=1:
                 raise RuntimeError("Scan ownership lost")
     try:
+        with engine.connect() as check:
+            guard_storage(settings,check)
         inventory=collector(config,settings,progress=progress) if collector is collect_managed else collector(config,settings)
         progress("persist_inventory")
+        with engine.connect() as check:
+            guard_storage(settings,check)
         snapshot_id=save_inventory(engine,config.host_key,inventory,scan_run_id=rid)
         stage="assessment"
         report=assess_snapshot(engine,snapshot_id,upstream_release=config.upstream_release)
@@ -325,6 +330,7 @@ def execute_claimed(engine,conn,rid,config,settings,*,collector=collect_managed)
         status="PARTIAL" if reasons else "COMPLETED"
         report["partial_reasons"]=reasons
         with conn.begin():
+            guard_storage(settings,conn)
             aid=persist_assessment(conn,report,scan_run_id=rid)
             events=record_events(conn,aid,config.host_key,report)
             finish(conn,rid,config,status,"done")

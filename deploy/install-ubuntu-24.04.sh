@@ -389,7 +389,7 @@ for unit in patchbeacon-sync.timer patchbeacon-linux-sync.timer patchbeacon-osv-
             patchbeacon-web.service patchbeacon-api.service patchbeacon-sync.service patchbeacon-linux-sync.service patchbeacon-osv-sync.service patchbeacon-host-scan.service patchbeacon-notification.service; do
     if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
 done
-"$APP/.venv/bin/python" -m pip --disable-pip-version-check install "$APP/backend"
+"$APP/.venv/bin/python" -m pip --disable-pip-version-check --no-cache-dir install "$APP/backend"
 "$APP/.venv/bin/python" -m pip check
 if [[ ! -f $CONF/config.toml ]]; then
     sed "s|postgresql+psycopg://patchbeacon@localhost:5432/patchbeacon|postgresql+psycopg://patchbeacon@/patchbeacon?host=/var/run/postgresql\\&port=$DBPORT|" \
@@ -408,14 +408,35 @@ if (u.drivername!="postgresql+psycopg" or u.username!="patchbeacon" or u.databas
     or u.host or u.password or u.query.get("host")!="/var/run/postgresql" or u.query.get("port")!=sys.argv[1]):
     raise SystemExit("Configuration does not target the installer-managed local database")
 PY
-log "Backing up the database before applying migrations"
-install -d -m 0700 /var/backups/patchbeacon
-backup=$(mktemp /var/backups/patchbeacon/pre-migration-XXXXXXXX.dump)
-chmod 0600 "$backup"
-if ! runuser -u postgres -- /usr/lib/postgresql/18/bin/pg_dump -w -h /var/run/postgresql -p "$DBPORT" -Fc patchbeacon >"$backup"; then
-    rm -f "$backup"; die "Backup failed; migrations not started."
+# Only an actual schema change on a nonempty database needs a migration backup.
+head_rev=$("$APP/.venv/bin/python" - "$APP/backend/alembic.ini" <<'PY'
+import sys
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+print(ScriptDirectory.from_config(Config(sys.argv[1])).get_current_head())
+PY
+)
+current_rev=""
+if [[ $(sql -d patchbeacon -Atc "SELECT to_regclass('public.alembic_version') IS NOT NULL") == t ]]; then
+    current_rev=$(sql -d patchbeacon -Atc "SELECT version_num FROM public.alembic_version")
 fi
-log "Database backup: $backup"
+has_tables=$(sql -d patchbeacon -Atc "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename<>'alembic_version')")
+if [[ $current_rev != "$head_rev" && $has_tables == t ]]; then
+    log "Backing up the database before applying migrations"
+    install -d -m 0700 /var/backups/patchbeacon
+    # Conservative reserve for the backup itself; do not begin with a nearly full volume.
+    free_kib=$(df -Pk /var/backups/patchbeacon | awk 'END {print $4}')
+    db_kib=$(sql -d patchbeacon -Atc "SELECT (pg_database_size(current_database())+1023)/1024")
+    ((free_kib >= db_kib + 5242880)) || die "Insufficient backup space; provide free space before migration."
+    backup=$(mktemp /var/backups/patchbeacon/pre-migration-XXXXXXXX.dump)
+    chmod 0600 "$backup"
+    if ! runuser -u postgres -- /usr/lib/postgresql/18/bin/pg_dump -w -h /var/run/postgresql -p "$DBPORT" -Fc patchbeacon >"$backup"; then
+        rm -f "$backup"; die "Backup failed; migrations not started."
+    fi
+    log "Database backup: $backup"
+else
+    log "No migration backup needed (empty database or schema already current)."
+fi
 (cd "$APP/backend"; runuser -u patchbeacon -- env PATCHBEACON_CONFIG="$CONF/config.toml" "$APP/.venv/bin/alembic" upgrade head)
 log "Initializing first web administrator (existing accounts are preserved)"
 pending=$(runuser -u patchbeacon -- env PATCHBEACON_CONFIG="$CONF/config.toml" "$APP/.venv/bin/python" - <<'PY'

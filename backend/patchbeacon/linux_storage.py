@@ -19,6 +19,7 @@ from .package_matching import Rule
 from .release_policy import supported_release, require_supported
 from .repository_intelligence import save_report
 from .feed_scope import LOCK_ID, host_releases, required_scopes, source_scopes, rule_needed, prune_rules
+from .storage_policy import guard_storage, StorageLimitReached
 
 LOG = logging.getLogger(__name__)
 MAX_FEED_BYTES = 256 * 1024 * 1024
@@ -81,9 +82,10 @@ def save_inventory(engine, host_key, inventory, *, scan_run_id=None):
                 raise RuntimeError("Scan ownership lost")
     return rid
 
-def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=None, managed=False):
+def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=None, managed=False, settings=None):
     with engine.begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": LOCK_ID})
+        guard_storage(settings,conn)
         if managed:
             scopes=source_scopes(name,required_scopes(host_releases(conn)))
         if scopes is not None and not scopes:
@@ -128,13 +130,18 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
             first = next(rows, None)
             if first is None:
                 raise ValueError("Vendor feed contains no usable rules")
+            guard_storage(settings,conn)
+            retain=getattr(settings,"retain_linux_feed_payloads",False)
             sid = conn.execute(text("""
                 INSERT INTO linux_feed_snapshots (source, url, sha256, compressed_payload)
                 VALUES (:source, :url, :digest, :payload)
-                ON CONFLICT (source, sha256) DO UPDATE SET sha256=EXCLUDED.sha256
+                ON CONFLICT (source, sha256) DO NOTHING
                 RETURNING id
             """), dict(source=name, url=url, digest=digest,
-                       payload=gzip.compress(response.content, compresslevel=1 if archive else 3))).scalar_one()
+                       payload=gzip.compress(response.content, compresslevel=1 if archive else 3) if retain else None)).scalar_one_or_none()
+            if sid is None:
+                sid=conn.execute(text("SELECT id FROM linux_feed_snapshots WHERE source=:source AND sha256=:digest"),
+                                 dict(source=name,digest=digest)).scalar_one()
             conn.execute(text("DELETE FROM linux_package_rules WHERE source=:source"), {"source": name})
             query = text("""
                 INSERT INTO linux_package_rules (source, snapshot_id, distribution, release,
@@ -150,12 +157,15 @@ def refresh_source(engine, client, name, url, parser, *, archive=False, scopes=N
                                   release=rule.release, package=rule.package, cve=rule.cve,
                                   package_kind=rule.package_kind, rule=asdict(rule), details=item.raw))
                 if len(batch) == 1000:
+                    guard_storage(settings,conn)
                     conn.execute(query, batch)
                     count += len(batch)
                     batch.clear()
             if batch:
+                guard_storage(settings,conn)
                 conn.execute(query, batch)
                 count += len(batch)
+        guard_storage(settings,conn)
         conn.execute(text("""
             INSERT INTO linux_feed_state (source, snapshot_id, etag, last_modified, checked_at,scope_filter)
             VALUES (:source, :snapshot_id, :etag, :modified, :now,:scope_filter)
@@ -170,6 +180,8 @@ def synchronize_linux(settings, sources=None, *, archive=False):
     engine = make_engine(settings.database_url)
     errors = 0
     try:
+        with engine.connect() as conn:
+            guard_storage(settings,conn)
         prune_rules(engine,apply=True)
         with engine.connect() as conn:
             wanted=required_scopes(host_releases(conn))
@@ -179,8 +191,11 @@ def synchronize_linux(settings, sources=None, *, archive=False):
                     LOG.info("Linux feed %s skipped: no matching host release",name)
                     continue
                 try:
-                    count = refresh_source(engine, client, name, url, parser, archive=archive,managed=True)
+                    count = refresh_source(engine, client, name, url, parser, archive=archive,managed=True,settings=settings)
                     LOG.info("Linux feed %s refreshed: %d inserted rules", name, count)
+                except StorageLimitReached:
+                    LOG.error("Linux synchronization paused by storage guard")
+                    return errors+1
                 except Exception as exc:
                     errors += 1
                     LOG.warning("Linux feed %s failed (%s): %s", name, type(exc).__name__, feed_error(exc))

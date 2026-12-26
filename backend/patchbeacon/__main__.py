@@ -12,6 +12,7 @@ from .linux_assessment import assess_snapshot
 from .osv_sources import OSV_SOURCES
 from .fedora_sources import synchronize_fedora, synchronize_managed_fedora
 from .feed_scope import prune_rules
+from .storage_policy import guard_storage,storage_report,prune_storage
 from .ssh_inventory import SSHTarget, collect, run
 from .installed_integrity import audit_inventory
 from .repository_intelligence import load_report
@@ -30,6 +31,10 @@ def main():
     commands.add_parser("sync-linux", help="Synchronize needed Debian, Arch and Fedora security feeds")
     prune=commands.add_parser("prune-linux-rules",help="Preview Linux rules not required by registered host releases")
     prune.add_argument("--apply",action="store_true",help="Delete the listed unnecessary current rules")
+    commands.add_parser("storage-report",help="Report database, table, archive and local filesystem sizes")
+    cleanup=commands.add_parser("prune-storage",help="Preview obsolete Linux archive payloads and optional old scan history")
+    cleanup.add_argument("--apply",action="store_true",help="Apply irreversible cleanup after reviewing preview")
+    cleanup.add_argument("--history-days",type=int,help="Also prune older scan observations; stop monitoring first")
     osv = commands.add_parser("sync-osv", help="Download and import public OSV archives locally")
     osv.add_argument("--source", choices=sorted(OSV_SOURCES), action="append",
                      help="Restrict vendor sources; only registered host releases are imported")
@@ -129,6 +134,21 @@ def main():
                                   builtin_distribution=official),indent=2))
             return 0
         settings = load_settings(args.config)
+        if args.command in ("storage-report","prune-storage"):
+            engine=make_engine(settings.database_url)
+            try:
+                result=storage_report(engine,settings) if args.command=="storage-report" else prune_storage(engine,apply=args.apply,history_days=args.history_days)
+                print(json.dumps(result,indent=2,default=str))
+                return 0
+            finally:
+                engine.dispose()
+        if args.command in ("sync","sync-linux","sync-osv","sync-fedora","scan-managed","scan-host") or (args.command=="assess-host" and args.store):
+            engine=make_engine(settings.database_url)
+            try:
+                with engine.connect() as conn:
+                    guard_storage(settings,conn)
+            finally:
+                engine.dispose()
         if args.command in ("api-bootstrap-admin","api-reset-password"):
             from .api_auth import create_user, update_user
             import sys

@@ -16,3 +16,15 @@ workers = 4
 batch_size = 100
 # Hard deadline for each managed scan; individual hosts may override it.
 host_timeout_seconds = 600
+
+[storage]
+# Stop write-heavy work if available space falls below either reserve.
+min_free_mib = 5120
+min_free_percent = 10
+# Additional absolute local filesystem paths for data/WAL/tablespace volumes.
+paths = ["/"]
+# Optional database size guard; 0 disables the size cap (not the free-space guard).
+max_database_mib = 0
+# Keep rule data, hash and source metadata, not repeated bulk Linux archives.
+# CSAF original advisory revisions are unaffected.
+retain_linux_feed_payloads = false
