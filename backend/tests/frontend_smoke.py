@@ -146,6 +146,20 @@ def main():
                     expect(row).to_contain_text("60")
                     row.get_by_role("button",name="Request scan",exact=True).click()
                     expect(page.locator("#notice")).to_contain_text("queued")
+                    expect(row.get_by_title("queued",exact=True)).to_be_visible()
+                    # Simulate the worker consuming the request. The visible
+                    # host list must refresh without a manual page reload.
+                    engine=make_engine(os.environ["PATCHBEACON_TEST_DATABASE_URL"])
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text("UPDATE managed_hosts SET scan_requested=false WHERE host_key='browser-host'"))
+                            conn.execute(text("""
+                                INSERT INTO host_scan_runs(host_key,trigger,status,stage,error_code,finished_at,settings)
+                                VALUES ('browser-host','manual','FAILED','storage_preflight','StorageLimitReached',now(),'{}'::jsonb)
+                            """))
+                    finally:
+                        engine.dispose()
+                    expect(row.get_by_title("FAILED",exact=True)).to_be_visible(timeout=12000)
                     page.get_by_role("button",name="Add host",exact=True).click()
                     dialog.get_by_label("SSH authentication",exact=True).select_option("password")
                     expect(dialog.get_by_label("SSH key alias",exact=True)).not_to_be_visible()

@@ -32,9 +32,10 @@ function go(page,params={}){
   if(!state.token)return;
   state.page=state.user.must_change_password?"account":page;state.params={...params};closeModal();notify("");render();
 }
-async function render(){
+async function render({background=false}={}){
   if(!state.token)return;
   const gen=++state.generation;
+  if(!background){
   nav();
   const key=state.page==="host"?"hosts":state.page;
   $("page-title").textContent=state.page==="host"?state.params.host_key:t(key);
@@ -44,15 +45,31 @@ async function render(){
   if(state.page==="hosts"&&admin())$("page-actions").append(button("add_host",()=>hostForm(),""));
   if(state.page==="users"&&admin())$("page-actions").append(button("add_user",()=>userForm(),""));
   if(state.page==="host")$("page-actions").prepend(button("back",()=>go("hosts")));
+  }
   const target=el("div",{},el("p",{class:"loading"},t("loading")));
-  $("view").replaceChildren(target);$("view").setAttribute("aria-busy","true");
+  if(!background)$("view").replaceChildren(target);
+  $("view").setAttribute("aria-busy","true");
   try{
     const page=state.page,params={...state.params};
     const output=await ({dashboard,hosts,host:hostDetail,catalog,findings,repositories,notifications,users,audit,account}[page]||dashboard)(params);
-    if(gen===state.generation&&state.token)target.replaceChildren(output);
-  }catch(e){if(gen===state.generation&&state.token)target.replaceChildren(el("p",{class:"notice error",role:"alert"},e.message));}
+    if(gen===state.generation&&state.token){
+      // Do not replace a view being used while a polling request was in flight.
+      if(background&&($("modal").open||$("view").contains(document.activeElement)))return;
+      target.replaceChildren(output);
+      if(background)$("view").replaceChildren(target);
+    }
+  }catch(e){if(!background&&gen===state.generation&&state.token)target.replaceChildren(el("p",{class:"notice error",role:"alert"},e.message));}
   finally{if(gen===state.generation)$("view").setAttribute("aria-busy","false");}
 }
+// Queueing a scan is asynchronous; refresh visible pending/running rows
+// without interrupting forms, historical pages, or hidden browser tabs.
+window.setInterval(()=>{
+  if(!state.token||document.hidden||$("modal").open||$("view").getAttribute("aria-busy")==="true"
+      ||$("view").contains(document.activeElement))return;
+  if(!["hosts","dashboard"].includes(state.page)&&
+      !(state.page==="host"&&(state.params.tab||"history")==="history"&&!state.params.offset))return;
+  if($("view").querySelector('.pill[title="queued"],.pill[title="RUNNING"]'))render({background:true});
+},5000);
 function metric(label,v,kind=""){
   return el("article",{class:"metric "+kind},el("span",{},t(label)),el("strong",{},number(v)));
 }
